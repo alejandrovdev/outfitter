@@ -63,6 +63,7 @@ class Scratch(unittest.TestCase):
         folder = self.tmp / "assets"
         folder.mkdir(exist_ok=True)
         for name, text in files.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_text(text)
         self.env["OUTFITTER_ASSETS_DIR"] = str(folder)
         return folder
@@ -431,6 +432,119 @@ class Help(Scratch):
                 for option in options:
                     # the option, then at least one word of help, on the same line
                     self.assertRegex(listed, rf"(?m)^\s+{option}(?: \S+)?(?:, \S+)*\s{{2,}}[a-z]\S* \S+")
+
+
+class Hardening(Scratch):
+    """Nothing outside outfitter's own paths is ever written or deleted."""
+
+    def outside(self, name, files):
+        folder = self.tmp / name
+        folder.mkdir()
+        for rel, text in files.items():
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            (folder / rel).write_text(text)
+        return folder
+
+    def test_a_symlinked_skill_folder_is_never_followed(self):
+        self.use_assets({"SKILL.md": "one\n"})
+        self.run_cli("install", "--yes")
+        outside = self.outside("other", {"SKILL.md": "one\n"})
+        for child in self.skill.iterdir():
+            child.unlink()
+        self.skill.rmdir()
+        self.skill.symlink_to(outside)
+        self.use_assets({"SKILL.md": "two\n"})
+        before = snapshot(outside)
+        for command in ("sync", "uninstall", "install"):
+            with self.subTest(command=command):
+                result = self.run_cli(command, "--yes")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("symbolic link", result.stderr)
+                self.assertNotIn("removed", result.stdout)
+                self.assertEqual(snapshot(outside), before)
+                self.assertTrue(self.skill.is_symlink())
+
+    def test_a_symlinked_subfolder_is_never_followed(self):
+        self.use_assets({"SKILL.md": "one\n", "sub/a.md": "a\n"})
+        self.run_cli("install", "--yes")
+        outside = self.outside("other", {"a.md": "a\n"})
+        (self.skill / "sub" / "a.md").unlink()
+        (self.skill / "sub").rmdir()
+        (self.skill / "sub").symlink_to(outside)
+        self.use_assets({"SKILL.md": "one\n", "sub/a.md": "b\n"})
+        before = snapshot(outside)
+        for command in ("sync", "uninstall"):
+            with self.subTest(command=command):
+                result = self.run_cli(command, "--yes")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("symbolic link", result.stderr)
+                self.assertEqual(snapshot(outside), before)
+
+    def test_a_state_folder_equal_to_home_is_refused(self):
+        self.env["OUTFITTER_HOME"] = str(self.home)
+        (self.home / "keep.txt").write_text("keep\n")
+        before = snapshot(self.home)
+        for command in (["install", "--yes"], ["sync", "--yes"], ["uninstall", "--purge", "--yes"]):
+            with self.subTest(command=command):
+                result = self.run_cli(*command)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(str(self.home), result.stderr)
+                self.assertEqual(snapshot(self.home), before)
+
+    def test_a_state_folder_that_is_the_root_or_holds_the_skills_is_refused(self):
+        before = snapshot(self.home)
+        for folder in ("/", str(self.home / ".claude"), str(self.tmp)):
+            with self.subTest(folder=folder):
+                self.env["OUTFITTER_HOME"] = folder
+                for command in (["install", "--yes"], ["uninstall", "--purge", "--yes"]):
+                    result = self.run_cli(*command)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(folder, result.stderr)
+                    self.assertEqual(snapshot(self.home), before)
+        self.assertFalse((self.tmp / ".outfitter").exists())
+
+    def test_install_refuses_a_non_empty_state_folder_without_the_marker(self):
+        self.state_dir.mkdir()
+        (self.state_dir / "notes.txt").write_text("not ours\n")
+        before = snapshot(self.home)
+        result = self.run_cli("install", "--yes")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(self.state_dir), result.stderr)
+        self.assertEqual(snapshot(self.home), before)
+
+    def test_purge_keeps_what_it_did_not_create_and_says_so(self):
+        self.run_cli("install", "--yes")
+        (self.state_dir / "unknown.txt").write_text("not ours\n")
+        result = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"kept  {self.state_dir}", result.stdout)
+        self.assertEqual(os.listdir(self.state_dir), ["unknown.txt"])
+        self.assertFalse(self.skill.exists())
+
+    def test_a_symlink_in_the_backups_is_skipped_not_followed(self):
+        self.use_assets({"SKILL.md": "one\n"})
+        self.run_cli("install", "--yes")
+        outside = self.outside("other", {"keep.txt": "keep\n"})
+        (self.state_dir / "backups").mkdir()
+        (self.state_dir / "backups" / "20000101T000000000000Z").symlink_to(outside)
+        for n in range(1, 7):
+            (self.state_dir / "backups" / f"2001010{n}T000000000000Z").mkdir()
+        self.use_assets({"SKILL.md": "two\n"})
+        before = snapshot(outside)
+        result = self.run_cli("sync", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(snapshot(outside), before)
+
+    def test_purge_unlinks_a_symlinked_backups_folder_without_following_it(self):
+        self.run_cli("install", "--yes")
+        outside = self.outside("other", {"keep.txt": "keep\n"})
+        (self.state_dir / "backups").symlink_to(outside)
+        before = snapshot(outside)
+        result = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(snapshot(outside), before)
+        self.assertFalse(self.state_dir.exists())
 
 
 if __name__ == "__main__":

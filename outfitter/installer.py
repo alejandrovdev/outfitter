@@ -76,6 +76,43 @@ def _ledger(paths, state):
     }
 
 
+def _is_or_holds(folder, path):
+    """True when `path` is `folder` or lies inside it."""
+    return os.path.commonpath([folder, path]) == folder
+
+
+def check_locations(paths):
+    """Refuse a state folder that could swallow the user's home or the skills folder."""
+    home = os.path.realpath(paths.home)
+    skills = os.path.realpath(paths.skills)
+    user = os.path.realpath(os.path.expanduser("~"))
+    reason = None
+    if home == os.path.sep:
+        reason = "it is the root folder"
+    elif home == user:
+        reason = "it is your home folder"
+    elif _is_or_holds(home, user):
+        reason = "it holds your home folder"
+    elif _is_or_holds(home, skills):
+        reason = "it holds the skills folder"
+    elif _is_or_holds(skills, home):
+        reason = "it lies inside the skills folder"
+    if reason:
+        raise InstallerError(f"refusing to use {paths.home} as the state folder: {reason}")
+
+
+def _refuse_links(paths, targets):
+    """Refuse when the skill folder, or a folder between it and a file, is a symbolic link."""
+    for target in targets:
+        folder = os.path.dirname(target)
+        while True:
+            if os.path.islink(folder):
+                raise InstallerError(f"refusing to touch {folder}: it is a symbolic link")
+            if folder == paths.skill_dir or not _inside(paths.skill_dir, folder):
+                break
+            folder = os.path.dirname(folder)
+
+
 def _assets(paths):
     if not os.path.isdir(paths.assets):
         raise InstallerError(f"the skill to install is missing: {paths.assets}")
@@ -123,7 +160,9 @@ def plan_sync(paths, state):
     ledger = _ledger(paths, state)
     plan = Plan()
     wanted = set()
-    for rel, source in sorted(_assets(paths).items()):
+    assets = _assets(paths)
+    _refuse_links(paths, [os.path.join(paths.skill_dir, rel) for rel in assets] + list(ledger))
+    for rel, source in sorted(assets.items()):
         target = os.path.join(paths.skill_dir, rel)
         wanted.add(target)
         recorded = ledger.get(target)
@@ -154,7 +193,9 @@ def plan_sync(paths, state):
 
 def plan_uninstall(paths, state):
     plan = Plan()
-    for target, recorded in sorted(_ledger(paths, state).items()):
+    ledger = _ledger(paths, state)
+    _refuse_links(paths, list(ledger))
+    for target, recorded in sorted(ledger.items()):
         if not os.path.lexists(target):
             continue
         if _owned_and_unchanged(target, recorded):
@@ -177,8 +218,12 @@ def _remove_empty_folders(paths, path):
 
 def _prune_backups(paths):
     try:
-        names = sorted(n for n in os.listdir(paths.backups) if os.path.isdir(os.path.join(paths.backups, n)))
-    except FileNotFoundError:
+        names = sorted(
+            n
+            for n in os.listdir(paths.backups)
+            if os.path.isdir(os.path.join(paths.backups, n)) and not os.path.islink(os.path.join(paths.backups, n))
+        )
+    except OSError:
         return
     for name in names[:-KEEP_BACKUPS]:
         shutil.rmtree(os.path.join(paths.backups, name))
@@ -195,6 +240,8 @@ def _state_text(files):
 
 
 def _apply_install(paths, state, plan):
+    if os.path.islink(paths.backups):
+        raise InstallerError(f"refusing to touch {paths.backups}: it is a symbolic link")
     os.makedirs(paths.home, exist_ok=True)
     if not os.path.exists(paths.marker):
         write_atomic(paths.marker, b"outfitter state folder\n")
@@ -250,9 +297,48 @@ def _proceed(plan, emit, confirm, dry_run, preserved_word):
     return True
 
 
+LEFTOVERS = "it holds files outfitter did not create"
+
+
+def _leftovers(paths):
+    own = {os.path.basename(paths.marker), os.path.basename(paths.state), os.path.basename(paths.backups)}
+    try:
+        return sorted(n for n in os.listdir(paths.home) if n not in own)
+    except OSError:
+        return []
+
+
+def _purge_home(paths, emit):
+    """Delete outfitter's own items, then the folder if nothing else is in it. True if kept."""
+    if os.path.islink(paths.backups):
+        os.unlink(paths.backups)
+    elif os.path.isdir(paths.backups):
+        shutil.rmtree(paths.backups)
+    for item in (paths.state, paths.marker):
+        if os.path.lexists(item):
+            os.remove(item)
+    try:
+        os.rmdir(paths.home)
+    except OSError:
+        emit(f"kept  {paths.home} ({LEFTOVERS})")
+        return True
+    emit(f"removed  {paths.home}")
+    return False
+
+
 def install(paths: Paths, *, sync=False, dry_run=False, confirm=None, emit=print, emit_error=print):
     """Install the skill, or refresh it (sync). Returns the exit code."""
+    check_locations(paths)
     state = read_state(paths)
+    if (
+        not os.path.lexists(paths.marker)
+        and os.path.isdir(paths.home)
+        and os.listdir(paths.home)
+    ):
+        raise InstallerError(
+            f"refusing to use {paths.home} as the state folder: it is not empty and has no "
+            f"{os.path.basename(paths.marker)} marker"
+        )
     if sync and state is None:
         emit_error("outfitter is not installed: run outfitter install")
         return 1
@@ -283,6 +369,7 @@ def install(paths: Paths, *, sync=False, dry_run=False, confirm=None, emit=print
 
 def uninstall(paths: Paths, *, purge=False, dry_run=False, confirm=None, emit=print, emit_error=print):
     """Remove what outfitter installed; with purge, its state folder too. Returns the exit code."""
+    check_locations(paths)
     if purge and os.path.lexists(paths.home) and not os.path.isfile(paths.marker):
         emit_error(f"outfitter: refusing to purge {paths.home}: it has no {os.path.basename(paths.marker)} marker")
         return 1
@@ -294,10 +381,13 @@ def uninstall(paths: Paths, *, purge=False, dry_run=False, confirm=None, emit=pr
     if dry_run or confirm is not None:
         _report(plan, emit, True, "preserved, not removed")
         if purge and os.path.lexists(paths.home):
-            emit(f"would remove  {paths.home}")
+            if _leftovers(paths):
+                emit(f"would keep  {paths.home} ({LEFTOVERS})")
+            else:
+                emit(f"would remove  {paths.home}")
         if dry_run:
             emit("Dry run: nothing was changed.")
-            return 1 if plan.preserved else 0
+            return 1 if plan.preserved or (purge and _leftovers(paths)) else 0
         if not confirm():
             emit("Nothing was changed.")
             return 1
@@ -312,8 +402,8 @@ def uninstall(paths: Paths, *, purge=False, dry_run=False, confirm=None, emit=pr
     if os.path.lexists(paths.state):
         os.remove(paths.state)
     _report(plan, emit, False, "preserved, not removed")
+    kept = False
     if purge and os.path.lexists(paths.home):
-        shutil.rmtree(paths.home)
-        emit(f"removed  {paths.home}")
-    emit(f"Uninstalled outfitter{' and purged ' + paths.home if purge else ''}.")
-    return 1 if plan.preserved else 0
+        kept = _purge_home(paths, emit)
+    emit(f"Uninstalled outfitter{' and purged ' + paths.home if purge and not kept else ''}.")
+    return 1 if plan.preserved or kept else 0
