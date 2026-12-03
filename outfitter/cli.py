@@ -6,8 +6,9 @@ calls.
 """
 
 import argparse
+import sys
 
-from . import __version__
+from . import __version__, installer, paths
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -22,8 +23,49 @@ DESCRIPTION = (
 def parser():
     root = argparse.ArgumentParser(prog="outfitter", description=DESCRIPTION)
     root.add_argument("--version", action="version", version=f"outfitter {__version__}")
-    root.add_subparsers(dest="command", metavar="<command>")
+    commands = root.add_subparsers(dest="command", metavar="<command>")
+
+    def command(name, help, purge=False, scope=False):
+        sub = commands.add_parser(name, help=help, description=help)
+        if scope:
+            sub.add_argument(
+                "--scope", choices=["global"], default="global", help="where to install (only global for now)"
+            )
+        if purge:
+            sub.add_argument(
+                "--purge", action="store_true", help="also delete outfitter's state folder (it must hold the marker)"
+            )
+        sub.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
+        sub.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+
+    command("install", "Install outfitter's skill and state.", scope=True)
+    command("sync", "Refresh the installed files after an upgrade.")
+    command("uninstall", "Remove what outfitter installed.", purge=True)
     return root
+
+
+def ask():
+    return input("Proceed? [Y/n] ").strip().lower() in ("", "y", "yes")
+
+
+def run_installer(args):
+    if not (args.yes or args.dry_run or sys.stdin.isatty()):
+        print("outfitter: error: no terminal to confirm: give --yes", file=sys.stderr)
+        return 2
+    where = paths.from_environment()
+    options = dict(
+        dry_run=args.dry_run,
+        confirm=None if args.yes else ask,
+        emit=print,
+        emit_error=lambda text: print(text, file=sys.stderr),
+    )
+    try:
+        if args.command == "uninstall":
+            return installer.uninstall(where, purge=args.purge, **options)
+        return installer.install(where, sync=args.command == "sync", **options)
+    except installer.InstallerError as error:
+        print(f"outfitter: {error}", file=sys.stderr)
+        return 1
 
 
 def main(argv=None):
@@ -34,4 +76,4 @@ def main(argv=None):
             commands.error("name a command")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
-    return 0
+    return run_installer(args)
