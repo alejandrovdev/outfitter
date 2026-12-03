@@ -48,10 +48,12 @@ class Usage(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("usage: outfitter", result.stdout)
         self.assertIn("Equip a project for an agent", result.stdout)
+        self.assertEqual(result.stderr, "")
 
     def test_an_unknown_option_is_a_usage_error(self):
         result = run("--nope")
         self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
         self.assertIn("unrecognized arguments: --nope", result.stderr)
 
 
