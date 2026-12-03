@@ -3,6 +3,8 @@
 OUTFITTER_HOME        outfitter's own state folder (default ~/.outfitter)
 OUTFITTER_SKILLS_DIR  the folder of agent skills (default ~/.claude/skills)
 OUTFITTER_ASSETS_DIR  the folder holding the skill to install (default: the packaged one)
+OUTFITTER_CLAUDE      the claude executable (default: `claude` on PATH)
+OUTFITTER_CDP_PORT    the port of the dedicated browser's DevTools endpoint (default 9333)
 
 `~` resolves from HOME.
 """
@@ -12,6 +14,8 @@ from dataclasses import dataclass
 
 MARKER = ".outfitter"
 STATE_FILE = "state.json"
+WORKSPACES_FILE = "workspaces.json"
+DEFAULT_CDP_PORT = 9333
 SKILL_NAME = "outfitter"
 
 
@@ -34,12 +38,27 @@ class Paths:
         return os.path.join(self.home, STATE_FILE)
 
     @property
+    def workspaces(self):
+        return os.path.join(self.home, WORKSPACES_FILE)
+
+    @property
     def backups(self):
         return os.path.join(self.home, "backups")
 
 
 def _from_environment(name, default):
     return os.path.abspath(os.path.expanduser(os.environ.get(name) or default))
+
+
+def claude_command():
+    """The name or path of the claude executable."""
+    return os.environ.get("OUTFITTER_CLAUDE") or "claude"
+
+
+def cdp_port():
+    """The DevTools port of the dedicated browser; a bad value falls back to the default."""
+    text = os.environ.get("OUTFITTER_CDP_PORT", "")
+    return int(text) if text.isdigit() and 0 < int(text) < 65536 else DEFAULT_CDP_PORT
 
 
 def from_environment():

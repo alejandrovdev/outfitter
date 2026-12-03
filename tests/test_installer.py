@@ -122,8 +122,8 @@ class Install(Scratch):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.backups(), [])
 
-    def test_the_only_scope_is_global(self):
-        result = self.run_cli("install", "--scope", "workspace", "--yes")
+    def test_an_unknown_scope_is_refused(self):
+        result = self.run_cli("install", "--scope", "elsewhere", "--yes")
         self.assertEqual(result.returncode, 2)
         self.assertIn("invalid choice", result.stderr)
         self.assertEqual(os.listdir(self.home), [])
