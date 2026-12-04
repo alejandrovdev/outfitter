@@ -479,3 +479,43 @@ class Help(Doctor):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConfigFile(Doctor):
+    """Where doctor reads Claude Code's configuration: its own override, then
+    CLAUDE_CONFIG_DIR (Claude Code writes there when it is set), then the home folder."""
+
+    def servers_detail(self):
+        self.install()
+        result = self.run_cli("doctor", "--json")
+        found = {item["check"]: item for item in json.loads(result.stdout)}
+        return found["playwright-servers"]["detail"]
+
+    def write_config(self, path, name):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"mcpServers": {name: {"command": "npx", "args": ["@playwright/mcp@latest"]}}}))
+
+    def test_claude_config_dir_is_read_when_set(self):
+        config_dir = self.tmp / "claude-config"
+        self.write_config(config_dir / ".claude.json", "pw-in-config-dir")
+        self.write_config(self.home / ".claude.json", "pw-in-home")
+        del self.env["OUTFITTER_CLAUDE_JSON"]
+        self.env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+        detail = self.servers_detail()
+        self.assertIn("pw-in-config-dir", detail)
+        self.assertNotIn("pw-in-home", detail)
+
+    def test_the_home_folder_is_read_without_claude_config_dir(self):
+        self.write_config(self.home / ".claude.json", "pw-in-home")
+        del self.env["OUTFITTER_CLAUDE_JSON"]
+        self.env.pop("CLAUDE_CONFIG_DIR", None)
+        self.assertIn("pw-in-home", self.servers_detail())
+
+    def test_outfitter_claude_json_wins_over_claude_config_dir(self):
+        config_dir = self.tmp / "claude-config"
+        self.write_config(config_dir / ".claude.json", "pw-in-config-dir")
+        self.write_config(self.claude_json, "pw-override")
+        self.env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+        detail = self.servers_detail()
+        self.assertIn("pw-override", detail)
+        self.assertNotIn("pw-in-config-dir", detail)
