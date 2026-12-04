@@ -4,12 +4,14 @@ A secret is written to `security -i` on standard input, so it never appears in a
 arguments. `security` is read from OUTFITTER_SECURITY (default /usr/bin/security).
 """
 
+import re
 import subprocess
 
 from . import paths
 
 SERVICE = "outfitter"
 BOT_TOKEN_ACCOUNT = "telegram-bot-token"
+NAME = re.compile(r"^[A-Za-z0-9._:@-]+$")
 FORBIDDEN = ('"', "\\", "\n", "\r", "\0")
 
 
@@ -36,11 +38,17 @@ def validate(text, what):
         raise KeychainError(f"{what} must not be empty or contain a double quote, backslash, line break or NUL")
 
 
+def validate_name(text, what):
+    """Service and account go unquoted in the `security -i` command."""
+    if not NAME.fullmatch(text):
+        raise KeychainError(f"{what} may only hold letters, digits and . _ : @ -")
+
+
 def store(service, account, secret):
     """Store (or replace) a generic password; the secret goes in on standard input."""
     validate(secret, "a secret")
-    validate(service, "the service")
-    validate(account, "the account")
+    validate_name(service, "the service")
+    validate_name(account, "the account")
     command = f'add-generic-password -s {service} -a {account} -U -w "{secret}"\n'
     done = _run(["-i"], stdin=command)
     if done.returncode != 0:

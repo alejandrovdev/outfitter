@@ -10,7 +10,7 @@ import getpass
 import os
 import sys
 
-from . import __version__, browser, installer, notify, paths, workspace
+from . import __version__, browser, installer, notify, paths, secrets, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -118,6 +118,48 @@ def parser():
         description="Say whether Telegram is set up, which chat it reaches and the fallback in use. "
         "The token is never shown.",
     )
+
+    vault = commands.add_parser(
+        "secret",
+        help="Move a secret to the Keychain or a .env without printing it.",
+        description="Move a secret to the macOS Keychain or a .env file without it passing through the "
+        "chat. These commands never print a value: they only confirm where it went.",
+    )
+    moves = vault.add_subparsers(dest="action", metavar="<action>")
+
+    def target(sub, required_env=False):
+        sub.add_argument("--service", required=True, help="the Keychain service name")
+        sub.add_argument("--account", required=True, help="the Keychain account name")
+        sub.add_argument("--env", metavar="PATH", required=required_env, help="also write the value to this .env file (mode 0600); needs --key")
+        sub.add_argument("--key", metavar="KEY", required=required_env, help="the variable name in the .env")
+
+    typed = moves.add_parser(
+        "set",
+        help="Type a value in the terminal and store it.",
+        description="Type a value in the terminal (never as an argument), twice, and store it in the "
+        "Keychain and, with --env, in a .env. The value is never printed.",
+    )
+    target(typed)
+    read = moves.add_parser(
+        "capture",
+        help="Read a value from a page of the dedicated browser and store it.",
+        description="Read the value of an element of a page in the dedicated browser (optionally clicking "
+        "a reveal button first) and store it in the Keychain and, with --env, in a .env. "
+        "The value is never printed.",
+    )
+    target(read)
+    read.add_argument("--selector", required=True, metavar="CSS", help="the element holding the value")
+    read.add_argument("--click", metavar="CSS", help="click this element first (for example a reveal button)")
+    read.add_argument("--url", metavar="TEXT", help="use the first page whose URL contains this text (default: the first page)")
+    read.add_argument(
+        "--timeout", type=float, default=secrets.DEFAULT_TIMEOUT, metavar="SECONDS", help="seconds to wait for the value (default: 10)"
+    )
+    out = moves.add_parser(
+        "export",
+        help="Write a Keychain item to a .env.",
+        description="Write a Keychain item to a .env file (mode 0600). The value is never printed.",
+    )
+    target(out, required_env=True)
     return root
 
 
@@ -152,6 +194,30 @@ def run_notify(args):
         if args.action == "wait":
             return notify.wait(where, args.timeout, **options)
         return notify.status(where, **options)
+    except installer.InstallerError as error:
+        print(f"outfitter: {error}", file=sys.stderr)
+        return 1
+
+
+def run_secret(args):
+    where = paths.from_environment()
+    options = dict(emit=print, emit_error=lambda text: print(text, file=sys.stderr))
+    try:
+        if not notify.require_install(where, options["emit_error"]):
+            return 1
+        if args.action == "set":
+            if not sys.stdin.isatty():
+                print(
+                    "outfitter: secret set needs a terminal: the value is typed, never passed as an argument",
+                    file=sys.stderr,
+                )
+                return 2
+            return secrets.set_secret(getpass.getpass, args.service, args.account, args.env, args.key, **options)
+        if args.action == "capture":
+            return secrets.capture(
+                where, args.service, args.account, args.selector, args.click, args.url, args.timeout, args.env, args.key, **options
+            )
+        return secrets.export(args.service, args.account, args.env, args.key, **options)
     except installer.InstallerError as error:
         print(f"outfitter: {error}", file=sys.stderr)
         return 1
@@ -216,10 +282,19 @@ def main(argv=None):
             commands.error("name an action: start, stop or status")
         if args.command == "notify" and args.action is None:
             commands.error("name an action: setup, send, wait or status")
+        if args.command == "secret":
+            if args.action is None:
+                commands.error("name an action: set, capture or export")
+            if (args.env is None) != (args.key is None):
+                commands.error("--env and --key go together")
+            if args.action == "capture" and args.timeout <= 0:
+                commands.error("--timeout must be greater than zero")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
     if args.command == "browser":
         return run_browser(args)
     if args.command == "notify":
         return run_notify(args)
+    if args.command == "secret":
+        return run_secret(args)
     return run_installer(args)
