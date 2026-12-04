@@ -1,5 +1,6 @@
 import json
 import shlex
+import time
 import unittest
 
 from outfitter import paths as paths_module
@@ -313,6 +314,60 @@ class Linking(Settings):
         self.assertEqual(len(self.porchlight.commands()), 1)
         self.assertIn("outfitter-browser", self.servers())
         self.assertTrue(self.settings.exists())
+
+    def test_an_init_that_never_returns_is_cut_reported_and_not_recorded(self):
+        self.env["OUTFITTER_TOOL_TIMEOUT"] = "1"
+        self.signalbox.hang("init")
+        started = time.monotonic()
+        result = self.ws()
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(result.returncode, 1)
+        output = result.stdout + result.stderr
+        self.assertIn("timed out", output)
+        self.assertIn(f"signalbox init {shlex.quote(self.root)}", output)
+        self.assertEqual(self.tool_entry()["links"], {"porchlight": True})
+        self.assertIn("outfitter-browser", self.servers())
+        self.assertTrue(self.settings.exists())
+
+    def test_a_deinit_that_never_returns_is_cut_and_the_link_stays_recorded(self):
+        self.ws()
+        self.env["OUTFITTER_TOOL_TIMEOUT"] = "1"
+        self.signalbox.hang("deinit")
+        started = time.monotonic()
+        result = self.ws("uninstall")
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(result.returncode, 1)
+        output = result.stdout + result.stderr
+        self.assertIn("timed out", output)
+        self.assertIn(f"signalbox deinit {shlex.quote(self.root)}", output)
+        self.assertEqual(self.tool_entry()["links"], {"signalbox": True})
+        self.assertFalse(self.porchlight.linked())
+        self.assertFalse(self.settings.exists() and "hooks" in json.loads(self.settings.read_text()))
+
+    def test_a_tool_that_hangs_is_killed_with_its_children(self):
+        self.env["OUTFITTER_TOOL_TIMEOUT"] = "1"
+        marker = self.tmp / "child-survived"
+        script = self.signalbox.executable
+        script.write_text(
+            f"#!/bin/sh\ncase \"$1\" in init) (sleep 3; touch {marker}) & sleep 30;; esac\nexit 1\n"
+        )
+        self.ws()
+        time.sleep(4)
+        self.assertFalse(marker.exists())
+
+    def test_a_link_the_person_made_is_never_unlinked_by_uninstall(self):
+        self.signalbox.link()
+        self.ws()
+        self.ws("uninstall")
+        self.assertEqual(self.signalbox.commands(), [])
+        self.assertTrue(self.signalbox.linked())
+
+    def test_a_same_named_project_listed_by_porchlight_is_not_ours_to_unlink(self):
+        self.porchlight.link()  # a project of that name, linked from another folder
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        self.assertEqual(self.porchlight.commands(), [])
+        self.assertTrue(self.porchlight.linked())
 
     def test_uninstall_unlinks_only_what_outfitter_linked(self):
         self.ws()

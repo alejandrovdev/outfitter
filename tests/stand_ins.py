@@ -380,6 +380,9 @@ LINKABLE = textwrap.dedent(
         log.write(json.dumps({{"argv": argv, "cwd": os.getcwd()}}) + "\\n")
     linked = os.path.join(here, name + ".linked")
     exits = os.path.join(here, name + ".init-exit")
+    if argv[:1] in (["init"], ["deinit"]) and os.path.exists(os.path.join(here, name + "." + argv[0] + "-sleep")):
+        import time
+        time.sleep(30)
     if argv[:1] == ["init"]:
         code = int(open(exits).read()) if os.path.exists(exits) else 0
         if code == 0:
@@ -424,6 +427,9 @@ class Linkable:
 
     def linked(self):
         return (self.folder / f"{self.name}.linked").exists()
+
+    def hang(self, verb):
+        (self.folder / f"{self.name}.{verb}-sleep").touch()
 
     def fail(self, verb, code):
         (self.folder / f"{self.name}.{verb}-exit").write_text(str(code))

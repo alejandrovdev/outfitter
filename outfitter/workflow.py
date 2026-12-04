@@ -17,6 +17,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 
 from . import paths as paths_module
@@ -35,6 +36,7 @@ MEANING = {
     "porchlight": "link the project in porchlight when it is installed (it keeps one ready session per linked project)",
 }
 PROBE_TIMEOUT = 15
+TOOL_TIMEOUT = 120.0
 
 
 def defaults():
@@ -230,10 +232,42 @@ def linked(tool, root):
     return done is not None and done.returncode == 0 and name in (line.rstrip() for line in done.stdout.splitlines())
 
 
+def tool_timeout():
+    """Seconds an init or deinit may run; OUTFITTER_TOOL_TIMEOUT overrides, a bad value gives the default."""
+    try:
+        value = float(os.environ.get("OUTFITTER_TOOL_TIMEOUT", ""))
+    except ValueError:
+        return TOOL_TIMEOUT
+    return value if value > 0 else TOOL_TIMEOUT
+
+
 def run_tool(tool, argv, root):
-    """(exit code, last line of what it said); 127 when it cannot run."""
-    done = _probe(tool, argv, root, timeout=None)
-    if done is None:
+    """(exit code, last line of what it said). 127 when it cannot run; 124 when it did not finish in
+    time, in which case its whole process group is killed."""
+    limit = tool_timeout()
+    try:
+        process = subprocess.Popen(
+            [paths_module.tool_command(tool), *argv],
+            cwd=root,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError:
         return 127, f"{tool} could not run"
-    said = (done.stderr.strip() or done.stdout.strip()).splitlines()
-    return done.returncode, said[-1] if said else ""
+    try:
+        out, err = process.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            process.communicate(timeout=5)
+        except (subprocess.SubprocessError, OSError):
+            pass
+        return 124, f"timed out after {limit:g} seconds"
+    said = (err.strip() or out.strip()).splitlines()
+    return process.returncode, said[-1] if said else ""

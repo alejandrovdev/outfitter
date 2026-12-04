@@ -4,6 +4,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from tests import NO_TOOLS
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -16,7 +18,7 @@ def run(*args):
         cwd=ROOT,
         capture_output=True,
         text=True,
-        env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", "")},
+        env={"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""), **NO_TOOLS},
         check=False,
     )
 
