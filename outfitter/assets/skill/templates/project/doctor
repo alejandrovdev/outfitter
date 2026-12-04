@@ -1,0 +1,75 @@
+#!/bin/sh
+# The project's doctor: is this checkout ready to work in? Read-only: it changes no file.
+# Each check prints `ok <check>` or `fail <check>: <detail>` followed by `  fix: <command>`;
+# the exit status is 1 when any check fails. Run it from the project root: scripts/doctor
+# ADAPT: keep the checks the stack needs, delete the others, add its own.
+
+failed=0
+
+pass() { echo "ok $1"; }
+fail() { # fail <check> <detail> <fix command>
+  echo "fail $1: $2"
+  echo "  fix: $3"
+  failed=1
+}
+
+# A tool on PATH with a minimum major version.
+# ADAPT: the tool, its version command and the minimum.
+check_tool() {
+  tool=node
+  minimum=20
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    fail "tool-$tool" "$tool is not on PATH" "brew install $tool"
+    return
+  fi
+  major=$("$tool" --version 2>/dev/null | sed -n 's/[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+  if [ "${major:-0}" -lt "$minimum" ]; then
+    fail "tool-$tool" "$tool ${major:-unknown} is older than $minimum" "brew upgrade $tool"
+    return
+  fi
+  pass "tool-$tool"
+}
+
+# The dependency folder is present.
+# ADAPT: the folder and the command that fills it.
+check_dependencies() {
+  if [ -d node_modules ]; then
+    pass dependencies
+  else
+    fail dependencies "node_modules is missing" "scripts/bootstrap"
+  fi
+}
+
+# A required key is present, by name. Never read a .env: the agent's deny rules hide it.
+# outfitter secret check looks the item up in the Keychain and never reads its value.
+# ADAPT: one <service>/<account> per key the app needs.
+check_keys() {
+  for item in example-service/api-key; do
+    if outfitter secret check "$item" >/dev/null 2>&1; then
+      pass "key-$(echo "$item" | tr '/' '-')"
+    else
+      fail "key-$(echo "$item" | tr '/' '-')" "$item is not in the Keychain" "outfitter secret set --service ${item%/*} --account ${item#*/}"
+    fi
+  done
+}
+
+# A port is free.
+# ADAPT: the port the app listens on.
+check_port() {
+  port=3000
+  if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+    fail "port-$port" "port $port is already in use" "lsof -nP -iTCP:$port -sTCP:LISTEN"
+  else
+    pass "port-$port"
+  fi
+}
+
+check_tool
+check_dependencies
+check_keys
+check_port
+
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
+exit 0

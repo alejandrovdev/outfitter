@@ -370,7 +370,7 @@ class Workspace(Doctor):
         self.assertEqual(found["stack-record"]["status"], "info")
         self.assertEqual(
             list(found),
-            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "exclude", "stack-record"],
+            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "exclude", "stack-record", "project-doctor"],
         )
         self.assertIn(self.root, found["project"]["detail"])
 
@@ -396,6 +396,21 @@ class Workspace(Doctor):
         stack.unlink()
         result, found = self.ws()
         self.assertEqual((result.returncode, found["stack-record"]["status"]), (0, "info"))
+
+    def test_project_doctor_states(self):
+        self.install()
+        self.equip()
+        result, found = self.ws()
+        self.assertEqual((result.returncode, found["project-doctor"]["status"]), (0, "info"))
+        script = self.project / "scripts" / "doctor"
+        script.parent.mkdir()
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o644)
+        failure = self.only_ws_failure("project-doctor", "chmod +x scripts/doctor")
+        self.assertIn("scripts/doctor", failure["detail"])
+        script.chmod(0o755)
+        result, found = self.ws()
+        self.assertEqual((result.returncode, found["project-doctor"]["status"]), (0, "ok"))
 
     def test_workspace_scope_runs_no_global_check(self):
         self.install()

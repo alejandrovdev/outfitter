@@ -1,0 +1,24 @@
+#!/bin/sh
+# Make a fresh worktree ready to work in. Idempotent: safe to run again, it only fills
+# what is missing. Run it from the project root: scripts/bootstrap
+# Ignored files a worktree needs (for example .env) are copied by Claude Code from the
+# patterns listed in .worktreeinclude; this script never copies them itself.
+# ADAPT: the steps the stack needs.
+set -eu
+
+# Install the dependencies.
+# ADAPT: the stack's install command (npm ci, uv sync, bundle install, ...).
+if [ ! -d node_modules ]; then
+  npm ci
+fi
+
+# Prepare local configuration from its example, only when it is missing.
+# ADAPT: the example file and the local one, or delete this step.
+if [ -f .env.example ] && [ ! -f .env ]; then
+  echo "bootstrap: .env is missing; list it in .worktreeinclude or add its keys with outfitter secret set" >&2
+fi
+
+# Check the result with the project's doctor.
+if [ -x scripts/doctor ]; then
+  scripts/doctor
+fi

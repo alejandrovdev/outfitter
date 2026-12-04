@@ -227,6 +227,16 @@ def parser():
     run.add_argument("--env", dest="bindings", action="append", default=[], metavar="NAME=<service>/<account>", help="the variable to set and the Keychain item holding its value (repeatable)")
     run.add_argument("argv", nargs="*", metavar="command", help="the command and its arguments, after --")
 
+    exists = moves.add_parser(
+        "check",
+        usage="outfitter secret check <service>/<account> [<service>/<account> ...]",
+        help="Say whether Keychain items exist, without reading them.",
+        description="Check that each <service>/<account> item exists in the Keychain. The value is never read "
+        "or printed: only whether the item exists. Exit 0 when every item exists; 1 naming each missing item; "
+        "2 for a malformed item.",
+    )
+    exists.add_argument("items", nargs="*", metavar="<service>/<account>", help="a Keychain item to look for")
+
     proof = commands.add_parser(
         "probe",
         help="Prove a tool works with one read-only call, and record the result.",
@@ -308,6 +318,8 @@ def run_notify(args):
 def run_secret(args):
     where = paths.from_environment()
     options = dict(emit=print, emit_error=lambda text: print(text, file=sys.stderr))
+    if args.action == "check":  # needs only the Keychain, not the install
+        return secret_run.check(args.items, emit_error=options["emit_error"])
     if args.action == "run":  # needs only the Keychain, not the install
         return secret_run.run(args.bindings, args.argv, emit_error=options["emit_error"])
     try:
@@ -412,13 +424,16 @@ def main(argv=None):
             commands.error("name an action: setup, send, wait or status")
         if args.command == "secret":
             if args.action is None:
-                commands.error("name an action: set, capture, download, export or run")
-            if args.action == "run":
+                commands.error("name an action: set, capture, download, export, run or check")
+            if args.action == "check":
+                if not args.items:
+                    commands.error("name at least one <service>/<account>")
+            elif args.action == "run":
                 if not args.bindings:
                     commands.error("name at least one --env NAME=<service>/<account>")
                 if not args.argv:
                     commands.error("name the command to run after --")
-            elif args.action != "download" and (args.env is None) != (args.key is None):
+            if args.action not in ("run", "check", "download") and (args.env is None) != (args.key is None):
                 commands.error("--env and --key go together")
             if args.action in ("capture", "download") and args.timeout <= 0:
                 commands.error("--timeout must be greater than zero")

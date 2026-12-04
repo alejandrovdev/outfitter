@@ -95,10 +95,9 @@ class Install(Scratch):
         self.assertIn("name: outfitter", skill_file.read_text())
         ledger = self.state()
         self.assertEqual(ledger["version"], outfitter.__version__)
-        template = self.skill / "templates" / "TECH_STACK.md"
-        self.assertEqual(
-            ledger["files"], {str(skill_file): digest(skill_file), str(template): digest(template)}
-        )
+        installed = [skill_file, self.skill / "templates" / "TECH_STACK.md"]
+        installed += [self.skill / "templates" / "project" / name for name in ("doctor", "bootstrap", "verify-SKILL.md")]
+        self.assertEqual(ledger["files"], {str(path): digest(path) for path in installed})
 
     def test_paths_come_from_the_environment_and_nothing_else_is_written(self):
         elsewhere = self.tmp / "elsewhere"
