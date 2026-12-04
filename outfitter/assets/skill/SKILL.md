@@ -75,6 +75,14 @@ fresh worktree needs (for example `.env`). Then run `outfitter doctor --scope wo
 again and its equip fix; the project install registers the session-start hook that runs
 `scripts/doctor`.
 
+When the project runs CI on GitHub Actions, its tests run on `ubuntu-latest` by default, even
+when the project is developed on a Mac: Linux runners start at once and cost a fraction of
+macOS minutes. A step that needs a Mac (a Homebrew install, an Xcode build) runs on
+`macos-latest` on a schedule or as a check that is not required, so it never blocks a merge.
+Tests that exercise macOS-only behaviour skip on Linux with a stated reason. Every job carries
+`if: vars.RUNNERS != 'off'`: with the repository variable `RUNNERS` set to `off`, the jobs are
+skipped (a skipped job counts as passed) and the tests run locally decide.
+
 ## 8. The browser
 
 - Use only the dedicated profile: `outfitter browser start --owner <the project>`. Its tools

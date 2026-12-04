@@ -59,6 +59,9 @@ The skill follows these steps in order.
    required key by name with `outfitter secret check`. The bootstrap makes a fresh worktree
    ready; the ignored files it needs are listed in `.worktreeinclude`. The project install
    registers the hook that runs the doctor at the start of each session.
+   When the project has CI on GitHub Actions, its tests run on Linux by default; a step
+   that needs a Mac runs on macOS without blocking a merge, and the repository variable
+   `RUNNERS` set to `off` skips every job so the local tests decide.
 8. **The browser, the hand-over, the keys.** Described below.
 9. **Report.** What was installed, created or configured, and what is still yours.
 
