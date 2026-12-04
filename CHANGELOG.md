@@ -1,9 +1,13 @@
 # Changelog
 
-Each release of outfitter, newest first. There is no release yet: everything below is in
-`main` and installs with `brew install --HEAD alejandrovdev/outfitter/outfitter`.
+Each release of outfitter, newest first. Versions follow `MAJOR.MINOR.PATCH`; while the
+major version is 0, a minor release may change commands or the files outfitter writes.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-04
+
+The first release.
 
 ### Added
 

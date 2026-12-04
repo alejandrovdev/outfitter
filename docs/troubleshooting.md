@@ -58,7 +58,8 @@ outfitter doctor --json               # the same, for a script
   both pass; `start` then refuses the second. The waiting notice shows at most once a minute,
   for any kind of notification while the session holds the turn.
 - **Claude Code only.** Other agents are not supported.
-- **No release yet.** outfitter installs with `--HEAD`.
+- **Building from `main`.** `brew install --HEAD` builds the latest commit of `main`;
+  `brew upgrade --fetch-HEAD outfitter` updates such an install.
 
 ## Still stuck
 

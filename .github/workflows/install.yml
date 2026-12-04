@@ -1,8 +1,8 @@
 name: install
 
-# Installs outfitter from its Homebrew tap on a clean Mac, as a new user would. There is no
-# release yet, so the formula builds from main (--HEAD). Run it with `gh workflow run
-# install.yml`; it also runs every Monday.
+# Installs outfitter from its Homebrew tap on a clean Mac, as a new user would, and checks
+# that the tap serves the latest release. Run it after each release (once the tap is
+# updated) with `gh workflow run install.yml`; it also runs every Monday.
 
 on:
   workflow_dispatch:
@@ -21,9 +21,15 @@ jobs:
       HOMEBREW_NO_ENV_HINTS: "1"
     steps:
       - name: Install from the tap
-        run: brew install --HEAD alejandrovdev/outfitter/outfitter
-      - name: It states its version
-        run: outfitter --version | grep -E '^outfitter [0-9]+\.[0-9]+\.[0-9]+$'
+        run: brew install alejandrovdev/outfitter/outfitter
+      - name: The tap serves the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          installed=$(outfitter --version)
+          echo "latest: $latest, installed: $installed"
+          test "$installed" = "outfitter ${latest#v}"
       - name: The formula's own test
         run: brew test alejandrovdev/outfitter/outfitter
       - name: Every command answers --help
