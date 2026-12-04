@@ -8,7 +8,7 @@ from outfitter import workflow
 from tests.stand_ins import Linkable
 from tests.test_hook import Hooked
 
-STEPS = ["worktree", "commit", "pull-request", "merge", "cleanup", "signalbox", "porchlight"]
+STEPS = ["worktree", "commit", "pull-request", "merge", "cleanup", "signalbox", "porchlight", "runners"]
 
 
 class Settings(Hooked):
@@ -47,11 +47,13 @@ class Show(Settings):
 
     def test_text_marks_a_missing_tool_as_not_installed(self):
         lines = self.wf("show").stdout.splitlines()
-        self.assertEqual(len(lines), 7)
+        self.assertEqual(len(lines), 8)
         self.assertIn("worktree", lines[0])
         self.assertIn("automatic", lines[0])
         self.assertIn("off (not installed)", lines[5])
         self.assertIn("off (not installed)", lines[6])
+        self.assertIn("runners", lines[7])
+        self.assertNotIn("not installed", lines[7])
 
     def test_installed_tools_keep_their_state(self):
         self.with_tools()
@@ -191,7 +193,8 @@ class SessionLine(Settings):
         self.assertEqual(
             lines[0],
             "Workflow: worktree automatic, commit ask, pull-request automatic, merge off, cleanup automatic, "
-            "signalbox off, porchlight off",
+            "signalbox off, porchlight off, "
+            "runners automatic (Actions usage being checked)",
         )
         self.assertEqual(lines[1:], ["Project doctor report (scripts/doctor):", "all good"])
 

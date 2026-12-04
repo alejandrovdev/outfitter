@@ -6,7 +6,7 @@ from unittest import mock
 from tests import test_cli
 from tests.test_installer import Scratch
 
-VARIABLES = ("OUTFITTER_SIGNALBOX", "OUTFITTER_PORCHLIGHT")
+VARIABLES = ("OUTFITTER_SIGNALBOX", "OUTFITTER_PORCHLIGHT", "OUTFITTER_GH")
 
 
 def missing(value):
@@ -14,7 +14,7 @@ def missing(value):
 
 
 class NoRealTools(unittest.TestCase):
-    """No test may be able to run the real signalbox or porchlight found on PATH."""
+    """No test may be able to run the real signalbox, porchlight or gh found on PATH."""
 
     def test_the_process_environment_names_missing_tools(self):
         for name in VARIABLES:

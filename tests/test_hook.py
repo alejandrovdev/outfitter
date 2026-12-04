@@ -20,7 +20,8 @@ ASKS = [
 HEADER = "Project doctor report (scripts/doctor):"
 WORKFLOW = (
     "worktree automatic, commit automatic, pull-request automatic, merge automatic, cleanup automatic, "
-    "signalbox off, porchlight off"
+    "signalbox off, porchlight off, "
+    "runners automatic (Actions usage being checked)"
 )
 
 
@@ -28,6 +29,9 @@ class Hooked(Workspace):
     def setUp(self):
         super().setUp()
         self.command = str(self.bin / "outfitter")
+        recorder = self.bin / "outfitter"  # what a detached refresh would run: it only records its arguments
+        recorder.write_text('#!/bin/sh\necho "$@" >> "$(dirname "$0")/outfitter.log"\n')
+        recorder.chmod(0o755)
         self.env["OUTFITTER_COMMAND"] = self.command
         self.hook_line = f"{self.command} hook session-start"
         self.wanted = {"hooks": [{"type": "command", "command": self.hook_line, "timeout": 15}]}

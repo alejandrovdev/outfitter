@@ -5,6 +5,16 @@ major version is 0, a minor release may change commands or the files outfitter w
 
 ## [Unreleased]
 
+### Added
+
+- `outfitter actions status` and `outfitter actions apply`: read this month's GitHub Actions
+  usage and, at 95% of the plan's included compute, set the repository variable `RUNNERS` to
+  `off` on the private repositories of the signed-in account among the equipped projects
+  (workflows skip their jobs, so merges rely on the local checks); below it, set it back on,
+  only where outfitter turned it off. `OUTFITTER_GH` names `gh`.
+- The `runners` workflow step, automatic by default: the session-start hook runs the check at
+  most every six hours, in the background, and its line shows the last known percentage.
+
 ## [0.1.0] - 2026-12-04
 
 The first release.

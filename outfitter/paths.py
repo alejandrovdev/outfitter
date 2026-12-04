@@ -12,6 +12,8 @@ OUTFITTER_NPX         the `npx` executable (default: `npx` on PATH)
 OUTFITTER_NODE        the `node` executable (default: `node` on PATH)
 OUTFITTER_SIGNALBOX   the `signalbox` executable (default: `signalbox` on PATH)
 OUTFITTER_PORCHLIGHT  the `porchlight` executable (default: `porchlight` on PATH)
+OUTFITTER_GH          the GitHub CLI `gh` (default: `gh` on PATH)
+OUTFITTER_ACTIONS_TIMEOUT  seconds the background refresh of GitHub Actions usage may take (default 8)
 OUTFITTER_CLAUDE_JSON Claude Code's configuration file (default ~/.claude.json); doctor only reads it
 OUTFITTER_BROWSER_TIMEOUT  seconds to wait for the browser to start or stop (default 15)
 
@@ -57,6 +59,10 @@ class Paths:
     @property
     def workflow(self):
         return os.path.join(self.home, "workflow.json")
+
+    @property
+    def actions(self):
+        return os.path.join(self.home, "actions.json")
 
     @property
     def profile(self):
@@ -120,6 +126,11 @@ def node_command():
 def tool_command(name):
     """The executable of a linked tool (`signalbox` or `porchlight`): its OUTFITTER_ variable, else its name."""
     return os.environ.get(f"OUTFITTER_{name.upper()}") or name
+
+
+def gh_command():
+    """The GitHub CLI executable."""
+    return os.environ.get("OUTFITTER_GH") or "gh"
 
 
 def claude_json():
