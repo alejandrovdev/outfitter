@@ -1,0 +1,47 @@
+name: guard
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Write the title and body to files
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$TITLE" > "$RUNNER_TEMP/title.txt"
+          printf '%s' "$BODY" > "$RUNNER_TEMP/body.txt"
+      - name: Title
+        if: always()
+        env:
+          GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
+        run: python3 scripts/guard.py text --name title "$RUNNER_TEMP/title.txt"
+      - name: Body
+        if: always()
+        env:
+          GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
+        run: python3 scripts/guard.py text --name body "$RUNNER_TEMP/body.txt"
+      - name: Commit messages
+        if: always()
+        env:
+          GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/guard.py commits "$BASE_SHA" "$HEAD_SHA"
+      - name: Added lines
+        if: always()
+        env:
+          GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/guard.py diff "$BASE_SHA" "$HEAD_SHA"
