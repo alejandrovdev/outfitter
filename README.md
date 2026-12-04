@@ -8,8 +8,9 @@ the stack finds the MCP servers, skills, CLIs and APIs that let the agent do the
 on its own. Before a step that needs the browser or the computer it asks first, says which it
 will use, and hands you only logins, sensitive data and what must carry your signature.
 
-> **Status: in development.** There is no release yet, so outfitter installs from the
-> repository's head with `--HEAD`. The [changelog](CHANGELOG.md) lists what exists.
+> **Status: 0.1.0, the first release.** While the version is 0.x, a minor release may change
+> commands or the files outfitter writes; the [changelog](CHANGELOG.md) says what each release
+> brings.
 
 ## The problem it solves
 
@@ -41,13 +42,13 @@ An agent asked to set up a service for a project runs into the same walls every 
 ## Install
 
 ```sh
-brew install --HEAD alejandrovdev/outfitter/outfitter
+brew install alejandrovdev/outfitter/outfitter
 outfitter --version
 ```
 
-The tap is `alejandrovdev/outfitter`. There is no release yet, which is why `--HEAD`: it
-builds the repository's latest commit, and `brew upgrade --fetch-HEAD outfitter` brings a
-newer one. Installing adds the `outfitter` command and nothing else: no file of Claude Code
+The tap is `alejandrovdev/outfitter`; `brew upgrade outfitter` brings a newer release, and
+`brew install --HEAD alejandrovdev/outfitter/outfitter` builds the latest commit of `main`
+instead. Installing adds the `outfitter` command and nothing else: no file of Claude Code
 is touched until you run `outfitter install`.
 
 ## Quick start
