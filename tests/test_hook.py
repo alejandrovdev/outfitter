@@ -2,6 +2,8 @@ import json
 import os
 import stat
 import subprocess
+import sys
+import textwrap
 import time
 import unittest
 
@@ -127,6 +129,74 @@ class Hook(Hooked):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
         self.assertFalse(marker.exists())
 
+    def test_a_doctor_that_leaves_a_detached_child_holding_the_pipe_cannot_hold_the_hook(self):
+        self.equip()
+        folder = self.project / "scripts"
+        folder.mkdir(exist_ok=True)
+        (folder / "doctor").write_text(
+            textwrap.dedent(
+                f"""\
+                #!{sys.executable}
+                import os, sys, time
+                if os.fork() == 0:
+                    os.setsid()
+                    time.sleep(6)
+                    os._exit(0)
+                print("hi")
+                sys.stdout.flush()
+                """
+            )
+        )
+        (folder / "doctor").chmod(0o755)
+        started = time.monotonic()
+        result = self.hook(OUTFITTER_HOOK_TIMEOUT="1")
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_a_flood_stops_at_the_cap_and_stops_the_doctor(self):
+        self.equip()
+        self.doctor_script("yes | tr -d '\\n'\n")
+        started = time.monotonic()
+        result = self.hook(OUTFITTER_HOOK_TIMEOUT="5")
+        self.assertLess(time.monotonic() - started, 4)
+        header, body = result.stdout.split("\n", 1)
+        self.assertEqual(header, HEADER)
+        self.assertEqual(len(body.rstrip("\n")), 2000)
+        self.assertEqual(result.returncode, 0)
+
+    def _hook_with_open_stdin(self, cwd):
+        from outfitter.cli import BOOT
+        from tests.test_installer import ROOT
+
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-c", BOOT, str(ROOT), "hook", "session-start"],
+            cwd=cwd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=self.env,
+        )
+        try:
+            process.wait(timeout=4)
+            return process.returncode, process.stdout.read(), process.stderr.read()
+        finally:
+            process.kill()
+            process.wait()
+
+    def test_an_open_stdin_does_not_hold_the_hook_in_an_unequipped_folder(self):
+        self.install_global()
+        other = self.tmp / "other"
+        other.mkdir()
+        started = time.monotonic()
+        self.assertEqual(self._hook_with_open_stdin(other), (0, "", ""))
+        self.assertLess(time.monotonic() - started, 4)
+
+    def test_an_open_stdin_does_not_hold_the_hook_in_an_equipped_project(self):
+        self.equip()
+        self.doctor_script("echo hi\n")
+        self.assertEqual(self._hook_with_open_stdin(self.project), (0, f"{HEADER}\nhi\n", ""))
+
     def test_a_broken_ledger_is_silent(self):
         self.install_global()
         self.ledger.write_text("{nope")
@@ -232,6 +302,31 @@ class Registration(Hooked):
         self.assertEqual(groups[1]["hooks"][0]["command"], f"{self.bin / 'moved' / 'outfitter'} hook session-start")
         self.assertEqual(self.entry()["hook"], groups[1]["hooks"][0]["command"])
 
+    def test_a_lookalike_command_is_someone_elses_and_survives_install_and_uninstall(self):
+        self.install_global()
+        foreign = {"type": "command", "command": "/other/outfitter hook session-start", "timeout": 30}
+        group = {"hooks": [foreign]}
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text(json.dumps({"hooks": {"SessionStart": [group]}}))
+        result = self.ws()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("/other/outfitter hook session-start", result.stdout)
+        self.assertIn("not added by outfitter", result.stdout)
+        self.assertNotIn("updated  hook", result.stdout)
+        self.assertEqual(self.data()["hooks"]["SessionStart"], [group, self.wanted])
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.data()["hooks"]["SessionStart"], [group, self.wanted])
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        self.assertEqual(self.data(), {"hooks": {"SessionStart": [group]}})
+
+    def test_before_anything_is_recorded_only_the_exact_current_command_is_ours(self):
+        self.install_global()
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text(json.dumps({"hooks": {"SessionStart": [self.wanted]}}))
+        self.ws()
+        self.assertEqual(self.data()["hooks"]["SessionStart"], [self.wanted])
+        self.assertEqual(self.entry()["hook"], self.hook_line)
+
     def test_a_path_with_a_space_is_quoted_and_still_ours(self):
         self.env["OUTFITTER_COMMAND"] = str(self.bin / "my tools" / "outfitter")
         self.install_global()
@@ -307,6 +402,19 @@ class Registration(Hooked):
         self.assertTrue(self.settings.is_symlink())
         self.assertEqual(json.loads(real.read_text()), {"model": "x"})
         self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o640)
+
+    def test_an_emptied_symlinked_settings_file_keeps_link_and_target_without_our_entries(self):
+        self.install_global()
+        real = self.tmp / "dotfiles" / "settings.json"
+        real.parent.mkdir()
+        real.write_text("{}")
+        self.settings.parent.mkdir(parents=True)
+        self.settings.symlink_to(real)
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        self.assertTrue(self.settings.is_symlink())
+        self.assertTrue(real.is_file())
+        self.assertEqual(json.loads(real.read_text()), {})
 
 
 class Sync(Hooked):

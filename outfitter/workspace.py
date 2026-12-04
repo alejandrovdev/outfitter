@@ -326,10 +326,14 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     missing_ask = [] if problem else [rule for rule in ASK_RULES if rule not in ask]
     steps += [("add", f"rule {rule} in permissions.ask of {settings_path}", None) for rule in missing_ask]
     wanted = hooks.entry()
-    found_hooks = [] if problem else hooks.present(settings or {})
+    commands = hooks.owned(old.get("hook"))
+    found_hooks = [] if problem else hooks.present(settings or {}, commands)
+    lookalikes = [] if problem else hooks.foreign(settings or {}, commands)
     hook_action = None if problem or found_hooks == [wanted] else "update" if found_hooks else "add"
     if hook_action:
         steps.append((hook_action, f"hook SessionStart in {settings_path}", None))
+    for other in lookalikes:
+        emit(f"preserved: hook {other.get('command')} in {settings_path} ({NOT_OURS})")
 
     exclude = _exclude_path(root)
     exclude_text = _read_text(exclude) if exclude else ""
@@ -407,7 +411,7 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
         if missing_ask:
             data.setdefault("permissions", {})["ask"] = ask + missing_ask
         if hook_action:
-            hooks.add(data)
+            hooks.add(data, commands)
         _write_settings(settings_path, data)
         for rule in missing:
             emit(f"added  rule {rule} in {settings_path}")
@@ -456,7 +460,8 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
     recorded_asks = [rule for rule in old.get("asks", []) if rule in ASK_RULES]
     ask = list((settings or {}).get("permissions", {}).get("ask", []))
     present_asks = [rule for rule in recorded_asks if rule in ask]
-    hook_there = bool(old.get("hook")) and bool(hooks.present(settings or {}))
+    commands = {old["hook"]} if isinstance(old.get("hook"), str) and old["hook"] else set()
+    hook_there = bool(commands) and bool(hooks.present(settings or {}, commands))
     if (recorded or recorded_asks or old.get("hook")) and problem:
         steps.append(_preserve(settings_path, problem, "removed"))
     steps += [("remove", f"rule {rule} from {settings_path}", None) for rule in present]
@@ -511,8 +516,8 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
         if not permissions:
             data.pop("permissions", None)
         if hook_there:
-            hooks.remove(data)
-        if data:
+            hooks.remove(data, commands)
+        if data or os.path.islink(settings_path):  # a link keeps its target, emptied
             _write_settings(settings_path, data)
         else:
             os.remove(settings_path)

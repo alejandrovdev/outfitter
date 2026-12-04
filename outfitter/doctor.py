@@ -283,11 +283,11 @@ def _asks(rules, root):
     return out
 
 
-def _session_hook(root):
+def _session_hook(root, recorded):
     path, settings, problem = workspace._read_settings(root)
     if problem:
         return _fail("session-hook", f"{path} {problem}", PROJECT_FIX)
-    found = hook.present(settings or {})
+    found = hook.present(settings or {}, hook.owned(recorded))
     wanted = hook.entry()
     if found == [wanted]:
         return _ok("session-hook")
@@ -333,7 +333,7 @@ def _workspace(paths, cwd):
         out.append(_mcp(entry, root))
     out += _rules([r for r in entry.get("rules", []) if isinstance(r, str)], root)
     out += _asks([r for r in entry.get("asks", []) if isinstance(r, str)], root)
-    out.append(_session_hook(root))
+    out.append(_session_hook(root, entry.get("hook")))
     if entry.get("exclude"):
         out.append(_exclude(root))
     out.append(_stack_record(root, entry))
