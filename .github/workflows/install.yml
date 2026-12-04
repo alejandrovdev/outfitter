@@ -1,0 +1,49 @@
+name: install
+
+# Installs outfitter from its Homebrew tap on a clean Mac, as a new user would. There is no
+# release yet, so the formula builds from main (--HEAD). Run it with `gh workflow run
+# install.yml`; it also runs every Monday.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  homebrew:
+    name: brew install on a clean Mac
+    runs-on: macos-latest
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ENV_HINTS: "1"
+    steps:
+      - name: Install from the tap
+        run: brew install --HEAD alejandrovdev/outfitter/outfitter
+      - name: It states its version
+        run: outfitter --version | grep -E '^outfitter [0-9]+\.[0-9]+\.[0-9]+$'
+      - name: The formula's own test
+        run: brew test alejandrovdev/outfitter/outfitter
+      - name: Every command answers --help
+        run: |
+          for command in install sync uninstall doctor workflow browser notify secret probe; do
+            outfitter "$command" --help > /dev/null
+          done
+      - name: Install and purge in scratch folders
+        run: |
+          scratch=$(mktemp -d)
+          export HOME="$scratch/home" OUTFITTER_HOME="$scratch/home/.outfitter" \
+            OUTFITTER_SKILLS_DIR="$scratch/home/.claude/skills"
+          mkdir -p "$HOME"
+          outfitter install --yes
+          test -f "$OUTFITTER_SKILLS_DIR/outfitter/SKILL.md"
+          outfitter workflow show
+          outfitter doctor || test $? -eq 1
+          outfitter uninstall --purge --yes
+          test ! -e "$OUTFITTER_HOME"
+      - name: Uninstall
+        run: |
+          brew uninstall outfitter
+          brew untap alejandrovdev/outfitter
