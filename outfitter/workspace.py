@@ -5,7 +5,8 @@ Outfitter adds three things to a project and records each in `OUTFITTER_HOME/wor
 
 * an MCP server `outfitter-browser` in Claude Code's local scope, run through `claude`;
 * the rules `Read(./.env)`, `Read(./.env.*)`, `Read(./**/*.p8)` and `Read(./**/*.pem)` in `permissions.deny` of
-  `.claude/settings.local.json`;
+  `.claude/settings.local.json`, the rules in ASK_RULES (the actions that always stop) in its `permissions.ask`,
+  and a `hooks.SessionStart` entry running `outfitter hook session-start` (see hook.py);
 * the line `.claude/settings.local.json` in the repository's `.git/info/exclude`;
 * when the project holds a `TECH_STACK.md`, a pointer block to it, between two markers, in the project's agent
   instruction file (`AGENTS.md`, else `CLAUDE.md`, else a new `AGENTS.md`), recorded with its SHA-256.
@@ -18,6 +19,7 @@ import re
 import shutil
 import subprocess
 
+from . import hook as hooks
 from . import paths as paths_module
 from .installer import InstallerError, check_locations, git_environment, read_state, write_atomic
 from .paths import Paths
@@ -25,6 +27,16 @@ from .paths import Paths
 PLAYWRIGHT_MCP = "@playwright/mcp@0.0.86"
 SERVER = "outfitter-browser"
 RULES = ("Read(./.env)", "Read(./.env.*)", "Read(./**/*.p8)", "Read(./**/*.pem)")
+# The always-stop actions of the skill that have a recognizable command form; Claude Code asks before
+# each one, also in bypassPermissions mode. `gh repo edit` covers a visibility change.
+ASK_RULES = (
+    "Bash(gh release create:*)",
+    "Bash(gh repo delete:*)",
+    "Bash(gh repo edit:*)",
+    "Bash(git push --force:*)",
+    "Bash(git push -f:*)",
+    "Bash(npm publish:*)",
+)
 SETTINGS = ".claude/settings.local.json"
 NOT_OURS = "not added by outfitter"
 STACK_RECORD = "TECH_STACK.md"
@@ -147,6 +159,10 @@ def _read_settings(root):
     permissions = data.get("permissions", {})
     if not isinstance(permissions, dict) or not isinstance(permissions.get("deny", []), list):
         return path, None, "has a permissions.deny that is not a list"
+    if not isinstance(permissions.get("ask", []), list):
+        return path, None, "has a permissions.ask that is not a list"
+    if not isinstance(data.get("hooks", {}), dict):
+        return path, None, "has a hooks that is not an object"
     return path, data, None
 
 
@@ -306,6 +322,14 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     if problem:
         steps.append(_preserve(settings_path, problem, "updated"))
     steps += [("add", f"rule {rule} in {settings_path}", None) for rule in missing]
+    ask = list((settings or {}).get("permissions", {}).get("ask", []))
+    missing_ask = [] if problem else [rule for rule in ASK_RULES if rule not in ask]
+    steps += [("add", f"rule {rule} in permissions.ask of {settings_path}", None) for rule in missing_ask]
+    wanted = hooks.entry()
+    found_hooks = [] if problem else hooks.present(settings or {})
+    hook_action = None if problem or found_hooks == [wanted] else "update" if found_hooks else "add"
+    if hook_action:
+        steps.append((hook_action, f"hook SessionStart in {settings_path}", None))
 
     exclude = _exclude_path(root)
     exclude_text = _read_text(exclude) if exclude else ""
@@ -322,6 +346,9 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
         steps.append(_preserve(os.path.join(root, stack_name), STACK_REASONS[stack], "updated"))
 
     rules = sorted((set(old.get("rules", [])) & set(deny) if not problem else set(old.get("rules", []))) | set(missing))
+    old_asks = {rule for rule in old.get("asks", []) if rule in ASK_RULES}
+    asks = sorted((old_asks & set(ask) if not problem else old_asks) | set(missing_ask))
+    hook_line = old.get("hook") if problem else wanted["command"]
     changing = [step for step in steps if step[0] != "preserve"]
     status = 1 if any(step[0] == "preserve" for step in steps) else 0
 
@@ -329,6 +356,10 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
 
     def entry(mcp):
         found = {"rules": rules, "exclude": kept_exclude or add_exclude}
+        if asks:
+            found["asks"] = asks
+        if hook_line:
+            found["hook"] = hook_line
         if mcp:
             found["mcp"] = mcp
         if stack_record:
@@ -369,12 +400,21 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
             emit(f"{'added' if mcp_action == 'add' else 'updated'}  {server}")
         else:
             status = 1
-    if missing:
+    if missing or missing_ask or hook_action:
         data = settings if settings is not None else {}
-        data.setdefault("permissions", {})["deny"] = deny + missing
+        if missing:
+            data.setdefault("permissions", {})["deny"] = deny + missing
+        if missing_ask:
+            data.setdefault("permissions", {})["ask"] = ask + missing_ask
+        if hook_action:
+            hooks.add(data)
         _write_settings(settings_path, data)
         for rule in missing:
             emit(f"added  rule {rule} in {settings_path}")
+        for rule in missing_ask:
+            emit(f"added  rule {rule} in permissions.ask of {settings_path}")
+        if hook_action:
+            emit(f"{'added' if hook_action == 'add' else 'updated'}  hook SessionStart in {settings_path}")
     if add_exclude:
         gap = "" if not exclude_text or exclude_text.endswith("\n") else "\n"
         write_atomic(exclude, (exclude_text + gap + SETTINGS + "\n").encode("utf-8"), _mode(exclude))
@@ -413,9 +453,16 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
     recorded = [rule for rule in old.get("rules", []) if rule in RULES]
     deny = list((settings or {}).get("permissions", {}).get("deny", []))
     present = [rule for rule in recorded if rule in deny]
-    if recorded and problem:
+    recorded_asks = [rule for rule in old.get("asks", []) if rule in ASK_RULES]
+    ask = list((settings or {}).get("permissions", {}).get("ask", []))
+    present_asks = [rule for rule in recorded_asks if rule in ask]
+    hook_there = bool(old.get("hook")) and bool(hooks.present(settings or {}))
+    if (recorded or recorded_asks or old.get("hook")) and problem:
         steps.append(_preserve(settings_path, problem, "removed"))
     steps += [("remove", f"rule {rule} from {settings_path}", None) for rule in present]
+    steps += [("remove", f"rule {rule} from permissions.ask of {settings_path}", None) for rule in present_asks]
+    if hook_there:
+        steps.append(("remove", f"hook SessionStart from {settings_path}", None))
     exclude = _exclude_path(root) if old.get("exclude") else None
     exclude_text = _read_text(exclude) if exclude else ""
     drop_exclude = SETTINGS in exclude_text.splitlines()
@@ -446,22 +493,35 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
             status = 1
         else:
             emit(f"removed  MCP server {SERVER}")
-    if recorded and problem:
-        left["rules"] = old["rules"]
-    if present:
+    if problem:
+        if recorded:
+            left["rules"] = old["rules"]
+        if recorded_asks:
+            left["asks"] = old["asks"]
+        if old.get("hook"):
+            left["hook"] = old["hook"]
+    if present or present_asks or hook_there:
         data = settings
-        permissions = data["permissions"]
-        permissions["deny"] = [rule for rule in deny if rule not in present]
-        if not permissions["deny"]:
-            del permissions["deny"]
+        permissions = data.get("permissions", {})
+        for key, gone in (("deny", present), ("ask", present_asks)):
+            if gone:
+                permissions[key] = [rule for rule in permissions[key] if rule not in gone]
+                if not permissions[key]:
+                    del permissions[key]
         if not permissions:
-            del data["permissions"]
+            data.pop("permissions", None)
+        if hook_there:
+            hooks.remove(data)
         if data:
             _write_settings(settings_path, data)
         else:
             os.remove(settings_path)
         for rule in present:
             emit(f"removed  rule {rule} from {settings_path}")
+        for rule in present_asks:
+            emit(f"removed  rule {rule} from permissions.ask of {settings_path}")
+        if hook_there:
+            emit(f"removed  hook SessionStart from {settings_path}")
     if outcome == "removed":
         _remove_stack(root, stack)
         emit(f"removed  stack pointer from {stack_path}")

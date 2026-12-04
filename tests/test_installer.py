@@ -49,15 +49,15 @@ class Scratch(unittest.TestCase):
             "OUTFITTER_SECURITY": str(self.keychain.executable),
         }
 
-    def run_cli(self, *args, stdin=subprocess.DEVNULL, env=None):
+    def run_cli(self, *args, stdin=subprocess.DEVNULL, env=None, cwd=None, input=None):
         from outfitter.cli import BOOT
 
         return subprocess.run(
             [sys.executable, "-I", "-c", BOOT, str(ROOT), *args],
-            cwd=ROOT,
+            cwd=cwd or ROOT,
             capture_output=True,
             text=True,
-            stdin=stdin,
+            **({"input": input} if input is not None else {"stdin": stdin}),
             env=self.env if env is None else env,
             check=False,
         )

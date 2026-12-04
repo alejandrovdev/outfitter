@@ -15,7 +15,7 @@ import shutil
 import socket
 import subprocess
 
-from . import __version__, browser, installer, notify, workspace
+from . import __version__, browser, hook, installer, notify, workspace
 from . import paths as paths_module
 
 MIN_CLAUDE = (2, 1, 211)
@@ -269,6 +269,37 @@ def _rules(rules, root):
     return out
 
 
+def _asks(rules, root):
+    path, settings, problem = workspace._read_settings(root)
+    ask = (settings or {}).get("permissions", {}).get("ask", [])
+    out = []
+    for rule in rules:
+        if problem:
+            out.append(_fail(f"ask:{rule}", f"{path} {problem}", PROJECT_FIX))
+        elif rule not in ask:
+            out.append(_fail(f"ask:{rule}", f"{rule} is not in permissions.ask of {path}", PROJECT_FIX))
+        else:
+            out.append(_ok(f"ask:{rule}"))
+    return out
+
+
+def _session_hook(root):
+    path, settings, problem = workspace._read_settings(root)
+    if problem:
+        return _fail("session-hook", f"{path} {problem}", PROJECT_FIX)
+    found = hook.present(settings or {})
+    wanted = hook.entry()
+    if found == [wanted]:
+        return _ok("session-hook")
+    if not found:
+        return _fail("session-hook", f"the SessionStart hook is not in {path}", PROJECT_FIX)
+    return _fail(
+        "session-hook",
+        f"the SessionStart hook in {path} runs {found[0].get('command')}, not {wanted['command']}",
+        PROJECT_FIX,
+    )
+
+
 def _exclude(root):
     exclude = workspace._exclude_path(root)
     if workspace.SETTINGS in (workspace._read_text(exclude).splitlines() if exclude else []):
@@ -301,6 +332,8 @@ def _workspace(paths, cwd):
     if entry.get("mcp"):
         out.append(_mcp(entry, root))
     out += _rules([r for r in entry.get("rules", []) if isinstance(r, str)], root)
+    out += _asks([r for r in entry.get("asks", []) if isinstance(r, str)], root)
+    out.append(_session_hook(root))
     if entry.get("exclude"):
         out.append(_exclude(root))
     out.append(_stack_record(root, entry))

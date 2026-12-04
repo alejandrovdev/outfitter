@@ -333,10 +333,12 @@ class Workspace(Doctor):
         self.project.mkdir()
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
         self.root = os.path.realpath(self.project)
+        self.command = str(self.tmp / "outfitter")
+        self.env["OUTFITTER_COMMAND"] = self.command
 
     def equip(self, *, mcp=True, rules=RULES[:2], exclude=True, port=None):
         """A project as `outfitter install --scope workspace` leaves it, written by hand."""
-        entry = {"rules": list(rules), "exclude": exclude}
+        entry = {"rules": list(rules), "exclude": exclude, "hook": f"{self.command} hook session-start"}
         config = mcp_json(self.state_dir, port or self.port)
         if mcp:
             entry["mcp"] = workspace.config_hash(config)
@@ -344,7 +346,8 @@ class Workspace(Doctor):
         self.claude_config({"projects": {self.root: {"mcpServers": {"outfitter-browser": config}}}})
         settings = self.project / ".claude" / "settings.local.json"
         settings.parent.mkdir(exist_ok=True)
-        settings.write_text(json.dumps({"permissions": {"deny": list(rules)}}))
+        hook = {"hooks": [{"type": "command", "command": entry["hook"], "timeout": 15}]}
+        settings.write_text(json.dumps({"permissions": {"deny": list(rules)}, "hooks": {"SessionStart": [hook]}}))
         (self.project / ".git" / "info" / "exclude").write_text(".claude/settings.local.json\n" if exclude else "")
 
     def ws(self, *args):
@@ -367,7 +370,7 @@ class Workspace(Doctor):
         self.assertEqual(found["stack-record"]["status"], "info")
         self.assertEqual(
             list(found),
-            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "exclude", "stack-record"],
+            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "exclude", "stack-record"],
         )
         self.assertIn(self.root, found["project"]["detail"])
 
@@ -454,7 +457,9 @@ class Workspace(Doctor):
         self.install()
         self.equip()
         settings = self.project / ".claude" / "settings.local.json"
-        settings.write_text(json.dumps({"permissions": {"deny": ["Read(./.env)"]}}))
+        data = json.loads(settings.read_text())
+        data["permissions"]["deny"] = ["Read(./.env)"]
+        settings.write_text(json.dumps(data))
         found = self.only_ws_failure("rule:Read(./.env.*)")
         self.assertIn("Read(./.env.*)", found["detail"])
         settings.unlink()
@@ -466,7 +471,7 @@ class Workspace(Doctor):
         self.equip()
         (self.project / ".claude" / "settings.local.json").write_text("{")
         _, found = self.ws()
-        self.assertEqual({k for k, v in found.items() if v["status"] == "fail"}, {"rule:Read(./.env)", "rule:Read(./.env.*)"})
+        self.assertEqual({k for k, v in found.items() if v["status"] == "fail"}, {"rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook"})
 
     def test_a_missing_exclude_line_fails(self):
         self.install()

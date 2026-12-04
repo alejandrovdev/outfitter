@@ -237,7 +237,9 @@ class Permissions(Workspace):
     def test_creates_the_file_with_the_deny_rules(self):
         self.install_global()
         self.assertEqual(self.ws().returncode, 0)
-        self.assertEqual(json.loads(self.settings.read_text()), {"permissions": {"deny": RULES}})
+        data = json.loads(self.settings.read_text())
+        self.assertEqual(data["permissions"]["deny"], RULES)
+        self.assertEqual(set(data), {"permissions", "hooks"})
         self.assertEqual(self.entry()["rules"], sorted(RULES))
 
     def test_keeps_every_other_key_rule_and_the_mode(self):
@@ -253,7 +255,7 @@ class Permissions(Workspace):
         self.assertEqual(self.ws().returncode, 0)
         data = json.loads(self.settings.read_text())
         self.assertEqual(data["model"], "x")
-        self.assertEqual(data["hooks"], {"a": [1]})
+        self.assertEqual(data["hooks"]["a"], [1])
         self.assertEqual(data["permissions"]["allow"], ["Bash(ls)"])
         self.assertEqual(data["permissions"]["deny"], ["Read(./.env)", "Bash(rm:*)", "Read(./.env.*)", *NEW_RULES])
         self.assertEqual(stat.S_IMODE(self.settings.stat().st_mode), 0o640)
@@ -324,7 +326,7 @@ class Ledger(Workspace):
         self.git_init()
         self.ws()
         entry = self.entry()
-        self.assertEqual(set(entry), {"mcp", "rules", "exclude"})
+        self.assertEqual(set(entry), {"mcp", "rules", "exclude", "asks", "hook"})
         self.assertRegex(entry["mcp"], r"^[0-9a-f]{64}$")
         self.assertEqual(entry["rules"], sorted(RULES))
         self.assertIs(entry["exclude"], True)

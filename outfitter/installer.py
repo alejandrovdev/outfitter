@@ -30,7 +30,9 @@ def sha256(path):
 
 
 def write_atomic(path, data, mode=0o644):
-    """Write to a temporary file in the same folder, then replace the target."""
+    """Write to a temporary file in the same folder, then replace the target. A symbolic link at
+    `path` is followed (the file it points to is replaced, the link stays)."""
+    path = os.path.realpath(path)
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=folder, prefix=".outfitter-")
