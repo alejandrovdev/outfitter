@@ -9,7 +9,7 @@ import argparse
 import os
 import sys
 
-from . import __version__, installer, paths, workspace
+from . import __version__, browser, installer, paths, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -51,7 +51,46 @@ def parser():
     command("install", "Install outfitter's skill and state, or equip one project.", scope=True)
     command("sync", "Refresh the installed files after an upgrade.")
     command("uninstall", "Remove what outfitter installed.", purge=True, scope=True)
+
+    group = commands.add_parser(
+        "browser",
+        help="Run outfitter's dedicated browser.",
+        description="Run outfitter's dedicated Chrome: its own profile, with a DevTools port on localhost "
+        "for the agent. Sign in once in it; your main Chrome is never used.",
+    )
+    actions = group.add_subparsers(dest="action", metavar="<action>")
+    begin = actions.add_parser(
+        "start",
+        help="Launch the dedicated browser.",
+        description="Launch the dedicated browser and record who uses it. Only one session uses it at a time.",
+    )
+    begin.add_argument("--owner", help="who is using the browser (default: unknown)")
+    end = actions.add_parser(
+        "stop",
+        help="Stop the dedicated browser.",
+        description="Stop the dedicated browser and free it for the next session.",
+    )
+    end.add_argument("--owner", help="stop it only when this is the recorded owner")
+    actions.add_parser(
+        "status",
+        help="Say whether the dedicated browser runs.",
+        description="Say whether the dedicated browser runs, its endpoint, profile, owner and start time.",
+    )
     return root
+
+
+def run_browser(args):
+    where = paths.from_environment()
+    options = dict(emit=print, emit_error=lambda text: print(text, file=sys.stderr))
+    try:
+        if args.action == "start":
+            return browser.start(where, args.owner, **options)
+        if args.action == "stop":
+            return browser.stop(where, args.owner, **options)
+        return browser.status(where, **options)
+    except installer.InstallerError as error:
+        print(f"outfitter: {error}", file=sys.stderr)
+        return 1
 
 
 def ask():
@@ -95,6 +134,10 @@ def main(argv=None):
         args = commands.parse_args(argv)
         if args.command is None:
             commands.error("name a command")
+        if args.command == "browser" and args.action is None:
+            commands.error("name an action: start, stop or status")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
+    if args.command == "browser":
+        return run_browser(args)
     return run_installer(args)

@@ -300,8 +300,20 @@ def _proceed(plan, emit, confirm, dry_run, preserved_word):
 LEFTOVERS = "it holds files outfitter did not create"
 
 
+def BROWSER_ITEMS(paths):
+    """The dedicated browser's profile, record and logs: outfitter's own items."""
+    return (paths.profile, paths.browser_record, paths.logs)
+
+
+def _remove_item(path):
+    if os.path.islink(path) or os.path.isfile(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
 def _leftovers(paths):
-    own = {os.path.basename(paths.marker), os.path.basename(paths.state), os.path.basename(paths.backups)}
+    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths))}
     try:
         return sorted(n for n in os.listdir(paths.home) if n not in own)
     except OSError:
@@ -310,10 +322,8 @@ def _leftovers(paths):
 
 def _purge_home(paths, emit):
     """Delete outfitter's own items, then the folder if nothing else is in it. True if kept."""
-    if os.path.islink(paths.backups):
-        os.unlink(paths.backups)
-    elif os.path.isdir(paths.backups):
-        shutil.rmtree(paths.backups)
+    for item in (paths.backups, *BROWSER_ITEMS(paths)):
+        _remove_item(item)
     for item in (paths.state, paths.marker):
         if os.path.lexists(item):
             os.remove(item)
@@ -373,6 +383,12 @@ def uninstall(paths: Paths, *, purge=False, dry_run=False, confirm=None, emit=pr
     if purge and os.path.lexists(paths.home) and not os.path.isfile(paths.marker):
         emit_error(f"outfitter: refusing to purge {paths.home}: it has no {os.path.basename(paths.marker)} marker")
         return 1
+    if purge:
+        from . import browser  # imported here: browser itself builds on this module
+
+        if browser.running_record(paths) is not None:
+            emit_error("outfitter: stop the browser first: outfitter browser stop")
+            return 1
     state = read_state(paths)
     plan = plan_uninstall(paths, state)
     if state is None and not purge:

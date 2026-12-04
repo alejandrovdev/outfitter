@@ -5,6 +5,8 @@ OUTFITTER_SKILLS_DIR  the folder of agent skills (default ~/.claude/skills)
 OUTFITTER_ASSETS_DIR  the folder holding the skill to install (default: the packaged one)
 OUTFITTER_CLAUDE      the claude executable (default: `claude` on PATH)
 OUTFITTER_CDP_PORT    the port of the dedicated browser's DevTools endpoint (default 9333)
+OUTFITTER_CHROME      the Chrome executable the dedicated browser launches (default: the one in /Applications)
+OUTFITTER_BROWSER_TIMEOUT  seconds to wait for the browser to start or stop (default 15)
 
 `~` resolves from HOME.
 """
@@ -17,6 +19,8 @@ STATE_FILE = "state.json"
 WORKSPACES_FILE = "workspaces.json"
 DEFAULT_CDP_PORT = 9333
 SKILL_NAME = "outfitter"
+DEFAULT_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+DEFAULT_BROWSER_TIMEOUT = 15.0
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,22 @@ class Paths:
         return os.path.join(self.home, WORKSPACES_FILE)
 
     @property
+    def profile(self):
+        return os.path.join(self.home, "chrome-profile")
+
+    @property
+    def browser_record(self):
+        return os.path.join(self.home, "browser.json")
+
+    @property
+    def logs(self):
+        return os.path.join(self.home, "logs")
+
+    @property
+    def chrome_log(self):
+        return os.path.join(self.logs, "chrome.log")
+
+    @property
     def backups(self):
         return os.path.join(self.home, "backups")
 
@@ -59,6 +79,20 @@ def cdp_port():
     """The DevTools port of the dedicated browser; a bad value falls back to the default."""
     text = os.environ.get("OUTFITTER_CDP_PORT", "")
     return int(text) if text.isdigit() and 0 < int(text) < 65536 else DEFAULT_CDP_PORT
+
+
+def chrome_command():
+    """The Chrome executable of the dedicated browser."""
+    return os.path.expanduser(os.environ.get("OUTFITTER_CHROME") or DEFAULT_CHROME)
+
+
+def browser_timeout():
+    """Seconds to wait for the browser; a bad value falls back to the default."""
+    try:
+        value = float(os.environ.get("OUTFITTER_BROWSER_TIMEOUT", ""))
+    except ValueError:
+        return DEFAULT_BROWSER_TIMEOUT
+    return value if value > 0 else DEFAULT_BROWSER_TIMEOUT
 
 
 def from_environment():
