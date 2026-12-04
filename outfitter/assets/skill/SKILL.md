@@ -27,7 +27,15 @@ the command the report prints: some fixes delete files or install software.
 - Show the table, then stop and wait for the person's decision on the stack. Use no tool
   before it.
 
-## 3. Find the tools, in this order
+## 3. Record the stack
+
+Once the person has decided the stack, write `TECH_STACK.md` in the project root from
+`templates/TECH_STACK.md` (next to this file): the purpose in one line, the chosen
+technologies with their versions and why, the discarded ones with the reason. Then run
+`outfitter doctor --scope workspace --json` again and run its equip fix: it links the record
+in the project's agent instructions.
+
+## 4. Find the tools, in this order
 
 MCP servers, skills, CLIs and APIs first; the browser only when none covers the step; the
 computer (Claude Code's built-in computer use) only when there is no web path.
@@ -35,13 +43,13 @@ computer (Claude Code's built-in computer use) only when there is no web path.
 What lives inside an account (projects, keys, service accounts, products) is the agent's
 work, through MCP, CLI or API first.
 
-## 4. Ask before each browser or computer step
+## 5. Ask before each browser or computer step
 
 Before each step that needs the browser or the computer, ask whether the person does it or
 you do, and say which surface you would use: browser, computer or both. Never act on it
 without the answer.
 
-## 5. The browser
+## 6. The browser
 
 - Use only the dedicated profile: `outfitter browser start --owner <the project>`. Its tools
   carry the prefix `mcp__outfitter-browser__`.
@@ -49,10 +57,10 @@ without the answer.
   steps.
 - Never pass `filename` to its screenshot or snapshot tools: it writes into the project.
 - Never click a page's "reveal" through the browser tools: a revealed key would enter the
-  conversation. Use the key commands in step 7.
+  conversation. Use the key commands in step 8.
 - When the browser steps are done, free it: `outfitter browser stop --owner <the project>`.
 
-## 6. What is the person's
+## 7. What is the person's
 
 Hand these over, never do them: account sign-ups, logins, two-factor codes, CAPTCHAs and
 identity checks (never try to evade them), accepting terms or contracts, payments, sensitive
@@ -73,7 +81,7 @@ Ask explicitly each time and never proceed without a yes:
 - granting authorizations (OAuth consents, permission or role changes)
 - publishing (making a repository, an app or a page public)
 
-## 7. Keys never go through the conversation
+## 8. Keys never go through the conversation
 
 In this order:
 
@@ -85,7 +93,7 @@ In this order:
 To give a command its keys, use `outfitter secret run` first. Use `outfitter secret export`
 to a `.env` only when a tool must read a file.
 
-## 8. Report
+## 9. Report
 
 At the end, say what changed: what was installed, created or configured, and what is still
 the person's.

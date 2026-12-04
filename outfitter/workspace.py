@@ -6,12 +6,15 @@ Outfitter adds three things to a project and records each in `OUTFITTER_HOME/wor
 * an MCP server `outfitter-browser` in Claude Code's local scope, run through `claude`;
 * the rules `Read(./.env)`, `Read(./.env.*)`, `Read(./**/*.p8)` and `Read(./**/*.pem)` in `permissions.deny` of
   `.claude/settings.local.json`;
-* the line `.claude/settings.local.json` in the repository's `.git/info/exclude`.
+* the line `.claude/settings.local.json` in the repository's `.git/info/exclude`;
+* when the project holds a `TECH_STACK.md`, a pointer block to it, between two markers, in the project's agent
+  instruction file (`AGENTS.md`, else `CLAUDE.md`, else a new `AGENTS.md`), recorded with its SHA-256.
 """
 
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -24,6 +27,20 @@ SERVER = "outfitter-browser"
 RULES = ("Read(./.env)", "Read(./.env.*)", "Read(./**/*.p8)", "Read(./**/*.pem)")
 SETTINGS = ".claude/settings.local.json"
 NOT_OURS = "not added by outfitter"
+STACK_RECORD = "TECH_STACK.md"
+INSTRUCTION_FILES = ("AGENTS.md", "CLAUDE.md")
+STACK_START = "<!-- outfitter:stack -->"
+STACK_END = "<!-- /outfitter:stack -->"
+STACK_TEXT = (
+    "The project's stack is recorded in TECH_STACK.md. Read it before adding a dependency, "
+    "and ask the person before adding one it does not list."
+)
+STACK_REASONS = {
+    "edited": "the stack block changed since outfitter added it",
+    "foreign": f"stack markers {NOT_OURS}",
+    "unsafe": "a symbolic link or not a text file",
+}
+_BLOCK = re.compile(re.escape(STACK_START) + r".*?" + re.escape(STACK_END), re.S)
 
 
 def mcp_config(paths):
@@ -152,6 +169,99 @@ def _read_text(path):
         return ""
 
 
+def _stack_digest(block):
+    return hashlib.sha256(block.encode("utf-8")).hexdigest()
+
+
+def _stack_block(newline):
+    return newline.join([STACK_START, STACK_TEXT, STACK_END])
+
+
+def _stack_file(root, name):
+    """(path, text, problem) of an instruction file; text is None when it does not exist."""
+    path = os.path.join(root, name)
+    if os.path.islink(path):
+        return path, None, "is a symbolic link"
+    if not os.path.lexists(path):
+        return path, None, None
+    try:
+        with open(path, "rb") as handle:
+            return path, handle.read().decode("utf-8"), None
+    except (OSError, UnicodeDecodeError):
+        return path, None, "is not a readable text file"
+
+
+def stack_state(root, recorded):
+    """How the project's pointer block stands: (state, file name, detail). The states: `none` (no
+    TECH_STACK.md), `linked`, `missing` (to add), `edited`, `foreign` (markers outfitter did not add),
+    `unsafe` (the instruction file cannot be used)."""
+    if not os.path.isfile(os.path.join(root, STACK_RECORD)):
+        return "none", None, f"there is no {STACK_RECORD} in the project"
+    recorded = recorded if isinstance(recorded, dict) and recorded.get("file") in INSTRUCTION_FILES else None
+    if recorded and os.path.lexists(os.path.join(root, recorded["file"])):
+        name = recorded["file"]
+    else:
+        name = next((n for n in INSTRUCTION_FILES if os.path.lexists(os.path.join(root, n))), INSTRUCTION_FILES[0])
+    path, text, problem = _stack_file(root, name)
+    if problem:
+        return "unsafe", name, f"{path} {problem}"
+    text = text or ""
+    found = _BLOCK.search(text)
+    marked = STACK_START in text or STACK_END in text
+    if recorded and recorded.get("file") == name and marked:
+        if found and _stack_digest(found.group(0)) == recorded.get("block"):
+            return "linked", name, path
+        return "edited", name, f"{path} holds a stack block that changed since outfitter added it"
+    if marked:
+        return "foreign", name, f"{path} holds stack markers {NOT_OURS}"
+    return "missing", name, f"{path} has no stack block"
+
+
+def _add_stack(root, name, recorded):
+    """Append the pointer block to the instruction file, keeping every other byte; returns the record."""
+    path, text, _ = _stack_file(root, name)
+    created = text is None
+    text = text or ""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    block = _stack_block(newline)
+    lead = "" if not text else newline if text.endswith("\n") else newline * 2
+    write_atomic(path, (text + lead + block + newline).encode("utf-8"), _mode(path))
+    if not created and isinstance(recorded, dict) and recorded.get("file") == name:
+        created = bool(recorded.get("created"))
+    return {"file": name, "added": True, "block": _stack_digest(block), "created": created, "lead": lead}
+
+
+def _remove_stack(root, recorded, dry=False):
+    """Remove a recorded, unchanged block (only say so when `dry`). Returns: removed, gone, edited or unsafe."""
+    name = recorded.get("file") if isinstance(recorded.get("file"), str) else ""
+    if name not in INSTRUCTION_FILES:
+        return "gone"
+    path, text, problem = _stack_file(root, name)
+    if problem:
+        return "unsafe"
+    found = _BLOCK.search(text or "")
+    if found is None:
+        return "edited" if text and (STACK_START in text or STACK_END in text) else "gone"
+    if _stack_digest(found.group(0)) != recorded.get("block"):
+        return "edited"
+    before, after = text[: found.start()], text[found.end():]
+    lead = recorded.get("lead") if isinstance(recorded.get("lead"), str) else ""
+    if lead and before.endswith(lead):
+        before = before[: -len(lead)]
+    for newline in ("\r\n", "\n"):
+        if after.startswith(newline):
+            after = after[len(newline):]
+            break
+    rest = before + after
+    if dry:
+        return "removed"
+    if recorded.get("created") and not rest.strip():
+        os.remove(path)
+    else:
+        write_atomic(path, rest.encode("utf-8"), _mode(path))
+    return "removed"
+
+
 def _preserve(subject, reason, word):
     """A step that leaves something alone; `word` is what is not done (updated or removed)."""
     return ("preserve", subject, (reason, word))
@@ -204,14 +314,25 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
         steps.append(("add", f"{SETTINGS} to {exclude}", None))
     kept_exclude = bool(old.get("exclude")) and SETTINGS in exclude_text.splitlines()
 
+    old_stack = old.get("stack") if isinstance(old.get("stack"), dict) else None
+    stack, stack_name, stack_detail = stack_state(root, old_stack)
+    if stack == "missing":
+        steps.append(("add", f"stack pointer to {STACK_RECORD} in {os.path.join(root, stack_name)}", None))
+    elif stack in ("edited", "foreign", "unsafe"):
+        steps.append(_preserve(os.path.join(root, stack_name), STACK_REASONS[stack], "updated"))
+
     rules = sorted((set(old.get("rules", [])) & set(deny) if not problem else set(old.get("rules", []))) | set(missing))
     changing = [step for step in steps if step[0] != "preserve"]
     status = 1 if any(step[0] == "preserve" for step in steps) else 0
+
+    stack_record = old_stack
 
     def entry(mcp):
         found = {"rules": rules, "exclude": kept_exclude or add_exclude}
         if mcp:
             found["mcp"] = mcp
+        if stack_record:
+            found["stack"] = stack_record
         return found
 
     if not changing and root in ledger and entry(old.get("mcp")) == old:
@@ -258,6 +379,9 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
         gap = "" if not exclude_text or exclude_text.endswith("\n") else "\n"
         write_atomic(exclude, (exclude_text + gap + SETTINGS + "\n").encode("utf-8"), _mode(exclude))
         emit(f"added  {SETTINGS} to {exclude}")
+    if stack == "missing":
+        stack_record = _add_stack(root, stack_name, old_stack)
+        emit(f"added  stack pointer to {STACK_RECORD} in {os.path.join(root, stack_name)}")
     for step in steps:
         if step[0] == "preserve":
             _show_steps([step], emit, False)
@@ -297,6 +421,13 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
     drop_exclude = SETTINGS in exclude_text.splitlines()
     if drop_exclude:
         steps.append(("remove", f"{SETTINGS} from {exclude}", None))
+    stack = old.get("stack") if isinstance(old.get("stack"), dict) else None
+    stack_path = os.path.join(root, stack["file"]) if stack and isinstance(stack.get("file"), str) else None
+    outcome = _remove_stack(root, stack, dry=True) if stack else "gone"
+    if outcome == "removed":
+        steps.append(("remove", f"stack pointer from {stack_path}", None))
+    elif outcome in ("edited", "unsafe"):
+        steps.append(_preserve(stack_path, STACK_REASONS[outcome], "removed"))
     status = 1 if any(step[0] == "preserve" for step in steps) else 0
     if dry_run or confirm is not None:
         _show_steps(steps, emit, True)
@@ -331,6 +462,11 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
             os.remove(settings_path)
         for rule in present:
             emit(f"removed  rule {rule} from {settings_path}")
+    if outcome == "removed":
+        _remove_stack(root, stack)
+        emit(f"removed  stack pointer from {stack_path}")
+    elif outcome in ("edited", "unsafe"):
+        left["stack"] = stack
     if drop_exclude:
         kept = [line for line in exclude_text.splitlines() if line != SETTINGS]
         write_atomic(exclude, ("".join(line + "\n" for line in kept)).encode("utf-8"), _mode(exclude))
