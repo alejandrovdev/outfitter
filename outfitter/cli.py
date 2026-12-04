@@ -10,7 +10,7 @@ import getpass
 import os
 import sys
 
-from . import __version__, browser, doctor, installer, notify, paths, secret_run, secrets, workspace
+from . import __version__, browser, doctor, installer, notify, paths, probe, secret_run, secrets, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -210,6 +210,46 @@ def parser():
     )
     run.add_argument("--env", dest="bindings", action="append", default=[], metavar="NAME=<service>/<account>", help="the variable to set and the Keychain item holding its value (repeatable)")
     run.add_argument("argv", nargs="*", metavar="command", help="the command and its arguments, after --")
+
+    proof = commands.add_parser(
+        "probe",
+        help="Prove a tool works with one read-only call, and record the result.",
+        description="Record whether a tool works before it is recommended. Only the result, the exit code "
+        "and the duration are recorded in TECH_STACK.probes.json, never a command's output or arguments. "
+        "Make only read-only calls (a version, a whoami, a list): nothing that creates, changes or spends.",
+    )
+    checks = proof.add_subparsers(dest="action", metavar="<action>")
+    trial = checks.add_parser(
+        "run",
+        usage="outfitter probe run --name <tool> [--timeout SECONDS] [--cwd FOLDER] -- <command> [args ...]",
+        help="Run a read-only command with a time limit and record its result.",
+        description="Run a command in the project with a time limit. Its input and output pass through "
+        "unchanged. Records only the result (ok, fail or timeout), the exit code, the duration and the "
+        "program's base name, never the output or the arguments. Returns the command's exit code "
+        "(124 on timeout, 127 when it cannot start).",
+    )
+    trial.add_argument("--name", required=True, metavar="TOOL", help="the tool's name in the record")
+    trial.add_argument("--timeout", type=float, default=probe.DEFAULT_TIMEOUT, metavar="SECONDS", help="seconds before the command is stopped (default: 30)")
+    trial.add_argument("--cwd", default=".", metavar="FOLDER", help="the project folder (default: the current folder)")
+    trial.add_argument("argv", nargs="*", metavar="command", help="the command and its arguments, after --")
+    note = checks.add_parser(
+        "record",
+        help="Record a call only the model can make (an MCP tool).",
+        description="Record the result of a call only the model can make, such as an MCP tool. Records the "
+        "result and a note of at most 120 characters on one line, never the call's output or arguments: "
+        "the file is committed.",
+    )
+    note.add_argument("--name", required=True, metavar="TOOL", help="the tool's name in the record")
+    note.add_argument("--result", required=True, choices=["ok", "fail"], help="whether the call worked")
+    note.add_argument("--note", metavar="TEXT", help="up to 120 characters, one line; no output, no arguments")
+    note.add_argument("--cwd", default=".", metavar="FOLDER", help="the project folder (default: the current folder)")
+    show = checks.add_parser(
+        "list",
+        help="Print each recorded tool with its result and when.",
+        description="Print each recorded tool with its result and when it was probed. Exit 0.",
+    )
+    show.add_argument("--cwd", default=".", metavar="FOLDER", help="the project folder (default: the current folder)")
+    show.add_argument("--json", action="store_true", help="print the record as JSON")
     return root
 
 
@@ -275,6 +315,15 @@ def run_secret(args):
     except installer.InstallerError as error:
         print(f"outfitter: {error}", file=sys.stderr)
         return 1
+
+
+def run_probe(args):
+    emit_error = lambda text: print(text, file=sys.stderr)
+    if args.action == "run":
+        return probe.run(args.name, args.argv, args.timeout, args.cwd, emit_error=emit_error)
+    if args.action == "record":
+        return probe.record(args.name, args.result, args.note, args.cwd, emit_error=emit_error)
+    return probe.listing(args.cwd, args.json, emit_error=emit_error)
 
 
 def run_browser(args):
@@ -357,6 +406,20 @@ def main(argv=None):
                 commands.error("--env and --key go together")
             if args.action in ("capture", "download") and args.timeout <= 0:
                 commands.error("--timeout must be greater than zero")
+        if args.command == "probe":
+            if args.action is None:
+                commands.error("name an action: run, record or list")
+            if args.action in ("run", "record") and not probe.valid_name(args.name):
+                commands.error(f"--name must match {probe.NAME.pattern}")
+            if args.action == "run":
+                if not args.argv:
+                    commands.error("name the command to run after --")
+                if args.timeout <= 0:
+                    commands.error("--timeout must be greater than zero")
+            if args.action == "record" and args.note is not None and not probe.valid_note(args.note):
+                commands.error(f"--note must be one line of at most {probe.NOTE_MAX} characters")
+            if not os.path.isdir(args.cwd):
+                commands.error(f"--cwd is not a folder: {args.cwd}")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
     if args.command == "doctor":
@@ -367,4 +430,6 @@ def main(argv=None):
         return run_notify(args)
     if args.command == "secret":
         return run_secret(args)
+    if args.command == "probe":
+        return run_probe(args)
     return run_installer(args)
