@@ -10,7 +10,7 @@ import getpass
 import os
 import sys
 
-from . import __version__, browser, installer, notify, paths, secrets, workspace
+from . import __version__, browser, doctor, installer, notify, paths, secrets, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -52,6 +52,22 @@ def parser():
     command("install", "Install outfitter's skill and state, or equip one project.", scope=True)
     command("sync", "Refresh the installed files after an upgrade.")
     command("uninstall", "Remove what outfitter installed.", purge=True, scope=True)
+
+    check = commands.add_parser(
+        "doctor",
+        help="Check the installation and say how to fix what is wrong.",
+        description="Check outfitter's installation (global) or one project (workspace) and print, for "
+        "every failed check, the command that fixes it. It changes nothing and starts no server. "
+        "Exit 1 when a check fails.",
+    )
+    check.add_argument(
+        "--scope",
+        choices=["global", "workspace"],
+        default="global",
+        help="global: the installation and its programs; workspace: one project (default: global)",
+    )
+    check.add_argument("--cwd", default=".", metavar="FOLDER", help="the project folder for --scope workspace (default: the current folder)")
+    check.add_argument("--json", action="store_true", help='print a list of {"check", "status", "detail", "fix"} objects')
 
     group = commands.add_parser(
         "browser",
@@ -254,6 +270,15 @@ def run_browser(args):
         return 1
 
 
+def run_doctor(args):
+    if args.scope == "workspace" and not os.path.isdir(args.cwd):
+        print(f"outfitter: error: --cwd is not a folder: {args.cwd}", file=sys.stderr)
+        return 2
+    results = doctor.run(paths.from_environment(), args.scope, args.cwd)
+    print(doctor.render(results, args.json))
+    return 1 if any(item["status"] == "fail" for item in results) else 0
+
+
 def ask():
     return input("Proceed? [Y/n] ").strip().lower() in ("", "y", "yes")
 
@@ -308,6 +333,8 @@ def main(argv=None):
                 commands.error("--timeout must be greater than zero")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
+    if args.command == "doctor":
+        return run_doctor(args)
     if args.command == "browser":
         return run_browser(args)
     if args.command == "notify":
