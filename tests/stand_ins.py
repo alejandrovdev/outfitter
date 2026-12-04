@@ -3,12 +3,15 @@
 import base64
 import hashlib
 import json
+import os
 import re
+import socketserver
+import stat
 import struct
 import sys
 import textwrap
 import threading
-import socketserver
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -251,6 +254,14 @@ class DevTools:
         self.bad_accept = False
         self.fail = None  # "error" or "exception": answer with an error carrying page text
         self.ws_host = "127.0.0.1"
+        # The browser-level target: downloads. selector -> {"filename", "content", "outcome"} where the
+        # outcome is "completed", "canceled" or "never" (the click starts nothing more).
+        self.downloads = {}
+        self.browser_calls = []  # (method, params) of every browser-level command
+        self.browser_sockets = []
+        self.lock = threading.Lock()
+        self.folder_modes = []  # the mode of the download folder when it was handed to the browser
+        self.started = []  # (guid, path of the file written for it)
         stand_in = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -259,7 +270,13 @@ class DevTools:
             def do_GET(self):
                 path = self.path
                 if path == "/json/version":
-                    return self.json({"Browser": "stand-in"})
+                    port = stand_in.server.server_address[1]
+                    return self.json(
+                        {
+                            "Browser": "stand-in",
+                            "webSocketDebuggerUrl": f"ws://{stand_in.ws_host}:{port}/devtools/browser/stand-in",
+                        }
+                    )
                 if path == "/json/list":
                     port = stand_in.server.server_address[1]
                     targets = [{"id": "w", "type": "service_worker", "url": "chrome://other", "title": "worker"}]
@@ -277,6 +294,8 @@ class DevTools:
                 match = re.fullmatch(r"/devtools/page/(\d+)", path)
                 if match and self.headers.get("Upgrade", "").lower() == "websocket":
                     return self.websocket(int(match.group(1)))
+                if path == "/devtools/browser/stand-in" and self.headers.get("Upgrade", "").lower() == "websocket":
+                    return self.websocket("browser")
                 self.send_error(404)
 
             def json(self, body):
@@ -300,6 +319,8 @@ class DevTools:
                     ).encode()
                 )
                 self.wfile.flush()
+                if index == "browser":
+                    stand_in.browser_sockets.append(self.wfile)
                 try:
                     while True:
                         frame = read_frame(self.rfile)
@@ -318,6 +339,12 @@ class DevTools:
                     return
 
             def answer(self, index, message):
+                if index == "browser":
+                    params = message.get("params", {})
+                    stand_in.browser_calls.append((message.get("method"), params))
+                    if params.get("downloadPath") and os.path.isdir(params["downloadPath"]):
+                        stand_in.folder_modes.append(stat.S_IMODE(os.stat(params["downloadPath"]).st_mode))
+                    return stand_in.send(self.wfile, {"id": message["id"], "result": {}})
                 if message.get("method") != "Runtime.evaluate" or stand_in.silent:
                     return
                 page = stand_in.pages[index]
@@ -359,14 +386,54 @@ class DevTools:
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
+    def send(self, stream, body):
+        with self.lock:
+            try:
+                write_frame(stream, 1, json.dumps(body).encode())
+            except OSError:
+                pass
+
+    def event(self, method, params):
+        for stream in list(self.browser_sockets):
+            self.send(stream, {"method": method, "params": params})
+
+    def start_download(self, selector):
+        """What the browser does when a click starts a download: a file named by a guid, then events."""
+        spec = self.downloads[selector]
+        setting = [params for method, params in self.browser_calls if method == "Browser.setDownloadBehavior"]
+        if not setting or setting[-1].get("behavior") != "allowAndName":
+            return
+        guid = "guid-" + uuid.uuid4().hex
+        self.event(
+            "Browser.downloadWillBegin", {"guid": guid, "url": "https://dash.example/f", "suggestedFilename": spec["filename"]}
+        )
+        if spec["outcome"] == "never":
+            return
+        self.event("Browser.downloadProgress", {"guid": "someone-else", "state": "completed", "totalBytes": 1, "receivedBytes": 1})
+        self.event("Browser.downloadProgress", {"guid": guid, "state": "inProgress", "totalBytes": 9, "receivedBytes": 1})
+        if spec["outcome"] == "canceled":
+            self.event("Browser.downloadProgress", {"guid": guid, "state": "canceled", "totalBytes": 9, "receivedBytes": 1})
+            return
+        path = Path(setting[-1]["downloadPath"]) / guid
+        path.write_bytes(spec["content"])
+        self.started.append((guid, str(path)))
+        size = len(spec["content"])
+        self.event("Browser.downloadProgress", {"guid": guid, "state": "completed", "totalBytes": size, "receivedBytes": size})
+
+    def add_download(self, selector, filename="key.p8", content=b"-----BEGIN PRIVATE KEY-----\nFAKE\n-----END PRIVATE KEY-----\n", outcome="completed"):
+        self.downloads[selector] = {"filename": filename, "content": content, "outcome": outcome}
+
     def add_page(self, url, **kwargs):
         self.pages.append(Page(url, **kwargs))
         return self.pages[-1]
 
     def evaluate(self, page, expression, selector):
         if "outfitter:click" in expression:
-            known = selector in page.reveal or selector in page.values
-            if known:
+            known = selector in page.reveal or selector in page.values or selector in self.downloads
+            if selector in self.downloads:
+                page.clicked.append(selector)
+                self.start_download(selector)
+            elif known:
                 page.clicked.append(selector)
                 page.values.update(page.reveal.get(selector, {}))
             return known

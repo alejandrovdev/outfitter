@@ -1,14 +1,18 @@
 """The secret hand-off: a value goes to the Keychain or a `.env` without passing through the chat.
 
 `set` takes a value typed in the terminal, `capture` reads it from a page of the dedicated
-browser, `export` copies it from the Keychain to a `.env`. None of them prints the value: it
-lives only in memory, in the Keychain and in the `.env` that was asked for.
+browser, `export` copies it from the Keychain to a `.env`, `download` saves a file the page downloads. None of them prints the value: it
+lives only in memory, in the Keychain and in the `.env` that was asked for; a downloaded file goes
+from a private temporary folder to the path that was asked for, at mode 0600.
 """
 
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
+import tempfile
 import time
 
 from . import browser, cdp, keychain
@@ -217,4 +221,139 @@ def export(service, account, env, key, *, emit=print, emit_error=print):
         emit_error(str(error))
         return 1
     emit(f"Wrote {key} to {env} (mode 0600).")
+    return 0
+
+
+GUID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+DOWNLOAD_TIMEOUT = 60.0
+
+
+def check_destination(path):
+    """The absolute path for a download, refusing what could be overwritten or redirected."""
+    path = os.path.abspath(path)
+    folder = os.path.dirname(path)
+    if os.path.islink(path):
+        raise SecretError(f"{path} is a symbolic link; refused")
+    if os.path.lexists(path):
+        raise SecretError(f"{path} already exists; refused")
+    if os.path.islink(folder):
+        raise SecretError(f"{folder} is a symbolic link; refused")
+    if not os.path.isdir(folder):
+        raise SecretError(f"the folder {folder} does not exist")
+    return path
+
+
+def plain_name(name):
+    """A suggested file name made printable: no folders, no control characters."""
+    name = os.path.basename(str(name).replace("\\", "/"))
+    name = "".join(char for char in name if char.isprintable())
+    return name or "download"
+
+
+def _remaining(deadline):
+    return deadline - time.monotonic()
+
+
+def _wait(connection, method, predicate, deadline):
+    if _remaining(deadline) <= 0:
+        raise cdp.CdpTimeout("no event in time")
+    return connection.wait_event(method, predicate, _remaining(deadline))
+
+
+def _move(source, destination):
+    """Copy in chunks to a new file created at 0600 (never over something), then remove the source."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        read = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except OSError:
+        raise SecretError("the downloaded file could not be read") from None
+    with os.fdopen(read, "rb") as origin:
+        if not stat.S_ISREG(os.fstat(origin.fileno()).st_mode):
+            raise SecretError("the download is not a regular file")
+        try:
+            out = os.open(destination, flags, 0o600)
+        except OSError as error:
+            raise SecretError(f"cannot write {destination}: {error.__class__.__name__}") from None
+        try:
+            with os.fdopen(out, "wb") as target:
+                shutil.copyfileobj(origin, target, 1024 * 1024)
+                target.flush()
+                os.fchmod(target.fileno(), 0o600)
+                size = os.fstat(target.fileno()).st_size
+        except BaseException:
+            if os.path.lexists(destination):
+                os.remove(destination)
+            raise
+    return size
+
+
+def download(
+    paths,
+    selector,
+    to,
+    url=None,
+    timeout=DOWNLOAD_TIMEOUT,
+    *,
+    emit=print,
+    emit_error=print,
+):
+    """Click an element of a page of the dedicated browser and save the file it downloads."""
+    record = browser.running_record(paths)
+    if record is None:
+        emit_error("the browser is not running: outfitter browser start")
+        return 1
+    folder = None
+    try:
+        destination = check_destination(to)
+        page = _pick(cdp.list_pages(record["port"]), url)
+        if page is None:
+            emit_error("no open page matches --url" if url is not None else "the browser has no open page")
+            return 1
+        endpoint = cdp.browser_url(record["port"])
+        deadline = time.monotonic() + timeout
+        with cdp.Connection(endpoint, "browser") as session:
+            folder = tempfile.mkdtemp(prefix="download-", dir=paths.home)
+            os.chmod(folder, 0o700)
+            try:
+                session.call(
+                    "Browser.setDownloadBehavior",
+                    {"behavior": "allowAndName", "downloadPath": folder, "eventsEnabled": True},
+                )
+                with cdp.Connection(page.get("webSocketDebuggerUrl", ""), page.get("url", "")) as tab:
+                    if tab.evaluate(f"{CLICK}({literal(selector)})") is not True:
+                        emit_error("no element matches --click; nothing was downloaded")
+                        return 1
+                begun = _wait(session, "Browser.downloadWillBegin", lambda p: isinstance(p.get("guid"), str), deadline)
+                guid = begun["guid"]
+                if not GUID_PATTERN.match(guid):
+                    emit_error("the browser named the download in a way outfitter does not accept")
+                    return 1
+                name = plain_name(begun.get("suggestedFilename", ""))
+                done = _wait(
+                    session,
+                    "Browser.downloadProgress",
+                    lambda p: p.get("guid") == guid and p.get("state") in ("completed", "canceled"),
+                    deadline,
+                )
+                if done.get("state") != "completed":
+                    emit_error("the download was canceled")
+                    return 1
+                size = _move(os.path.join(folder, guid), destination)
+            finally:
+                try:
+                    session.call("Browser.setDownloadBehavior", {"behavior": "default"})
+                except cdp.CdpError:
+                    pass
+    except cdp.CdpTimeout:
+        emit_error(f"the download did not finish within {timeout:g} seconds")
+        return 1
+    except (cdp.CdpError, SecretError) as error:
+        emit_error(str(error))
+        return 1
+    finally:
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+    emit(f"Saved {name} to {destination} (mode 0600, {size} bytes).")
+    if _not_ignored(destination):
+        emit_error(f"{destination} is not ignored by git: add it to .gitignore")
     return 0

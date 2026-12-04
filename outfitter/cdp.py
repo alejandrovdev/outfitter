@@ -20,12 +20,17 @@ GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 MAX_MESSAGE = 16 * 1024 * 1024
 DEFAULT_TIMEOUT = 10.0
+MAX_EVENTS = 1000
 
 CONTINUATION, TEXT, BINARY, CLOSE, PING, PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
 
 
 class CdpError(Exception):
     pass
+
+
+class CdpTimeout(CdpError):
+    """No reply or event arrived before the deadline."""
 
 
 def safe_url(url):
@@ -37,14 +42,13 @@ def safe_url(url):
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
 
 
-def list_pages(port, timeout=5.0):
-    """The page targets of the browser listening on 127.0.0.1:<port> (no proxy, one total deadline)."""
-    failure = CdpError("GET /json/list: the browser did not give a list of pages")
+def _get_json(port, path, failure, timeout):
+    """GET a JSON document from 127.0.0.1:<port> (no proxy, one total deadline, capped size)."""
     deadline = time.monotonic() + timeout
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         chunks, size = [], 0
-        with opener.open(f"http://127.0.0.1:{int(port)}/json/list", timeout=timeout) as reply:
+        with opener.open(f"http://127.0.0.1:{int(port)}{path}", timeout=timeout) as reply:
             while True:
                 if time.monotonic() >= deadline:
                     raise failure
@@ -55,12 +59,28 @@ def list_pages(port, timeout=5.0):
                 size += len(chunk)
                 if size > MAX_MESSAGE:
                     raise failure
-        targets = json.loads(b"".join(chunks))
+        return json.loads(b"".join(chunks))
     except (OSError, ValueError):
         raise failure from None
+
+
+def list_pages(port, timeout=5.0):
+    """The page targets of the browser listening on 127.0.0.1:<port> (no proxy, one total deadline)."""
+    failure = CdpError("GET /json/list: the browser did not give a list of pages")
+    targets = _get_json(port, "/json/list", failure, timeout)
     if not isinstance(targets, list):
         raise failure
     return [t for t in targets if isinstance(t, dict) and t.get("type") == "page"]
+
+
+def browser_url(port, timeout=5.0):
+    """The debugger address of the browser-level target (`GET /json/version`)."""
+    failure = CdpError("GET /json/version: the browser did not give its debugger address")
+    version = _get_json(port, "/json/version", failure, timeout)
+    address = version.get("webSocketDebuggerUrl") if isinstance(version, dict) else None
+    if not isinstance(address, str) or not address:
+        raise failure
+    return address
 
 
 def _mask(payload, key):
@@ -77,6 +97,7 @@ class Connection:
         self.sock = None
         self.buffer = b""
         self.next_id = 0
+        self.events = []  # events seen while waiting for a reply, kept for wait_event
 
     def _error(self, method, reason):
         return CdpError(f"{method} on {self.target}: {reason}")
@@ -222,6 +243,8 @@ class Connection:
                     continue
                 if isinstance(message, dict) and message.get("id") == ident:
                     break
+                if isinstance(message, dict) and isinstance(message.get("method"), str) and len(self.events) < MAX_EVENTS:
+                    self.events.append(message)
         except TimeoutError:
             raise self._error(method, "no reply in time") from None
         except ConnectionAbortedError:
@@ -234,6 +257,42 @@ class Connection:
             raise self._error(method, f"the browser reported an error{suffix}")
         result = message.get("result")
         return result if isinstance(result, dict) else {}
+
+    def wait_event(self, method, predicate=None, timeout=None):
+        """The params of the next event named `method` for which predicate(params) holds.
+
+        Events kept while a command waited for its reply count first; pings are answered while
+        waiting; everything else is skipped. One deadline for the whole wait.
+        """
+        if self.sock is None:
+            raise self._error(method, "not connected")
+        deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+
+        def matches(message):
+            params = message.get("params")
+            params = params if isinstance(params, dict) else {}
+            return message.get("method") == method and (predicate is None or bool(predicate(params))), params
+
+        try:
+            while self.events:
+                found, params = matches(self.events.pop(0))
+                if found:
+                    return params
+            while True:
+                try:
+                    message = json.loads(self._read_message(deadline))
+                except ValueError:
+                    continue
+                if isinstance(message, dict):
+                    found, params = matches(message)
+                    if found:
+                        return params
+        except TimeoutError:
+            raise CdpTimeout(f"{method} on {self.target}: no event in time") from None
+        except ConnectionAbortedError:
+            raise self._error(method, "the browser closed the connection") from None
+        except (OSError, CdpError):
+            raise self._error(method, "the connection failed") from None
 
     def evaluate(self, expression, timeout=None):
         """Run JavaScript in the page and return its value."""
