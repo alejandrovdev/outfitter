@@ -53,3 +53,6 @@ the same pull request. Diagrams are exported at 2x as PNG in `docs/images/`.
   (`scripts/guard.py`, run by the `guard` workflow). It reports only `file:line`; fix the
   content, never the check.
 - Keep a pull request to one reviewable unit of behavior, with its tests and documentation.
+- CI runs the tests on Linux with Python 3.11 and 3.15 (the required checks) and once more
+  on macOS, which reports without blocking a merge. When the repository variable `RUNNERS`
+  is `off`, every job is skipped and the tests run locally decide instead.

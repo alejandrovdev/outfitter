@@ -8,10 +8,17 @@ on:
 permissions:
   contents: read
 
+# Every job is skipped when the repository variable RUNNERS is "off" (the GitHub Actions
+# allowance is nearly used up); a skipped job counts as passed, and merges then rely on
+# the tests run locally.
+
 jobs:
   unittest:
+    # Linux: hosted runners are plentiful and start at once. The tests replace every macOS
+    # tool with a stand-in, so they pass the same way on both systems.
     name: unittest (Python ${{ matrix.python }})
-    runs-on: macos-latest
+    if: vars.RUNNERS != 'off'
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -22,5 +29,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Run the tests
+        run: python -m unittest discover -s tests -t .
+
+  macos:
+    # The same tests on macOS, outfitter's own system. Not a required check: it reports
+    # without blocking a merge when macOS runners are scarce.
+    name: unittest on macOS (Python 3.15)
+    if: vars.RUNNERS != 'off'
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
       - name: Run the tests
         run: python -m unittest discover -s tests -t .
