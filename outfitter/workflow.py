@@ -146,48 +146,28 @@ def reset(paths, root=None):
     _write(paths, data)
 
 
-# --- the checklist of the global install ----------------------------------------------------
+# --- what the install saves ----------------------------------------------------------------
 
 
-def cycle(state):
-    return STATES[(STATES.index(state) + 1) % len(STATES)]
+def ensure_defaults(paths):
+    """Write the defaults when no file exists. A file that is there is never replaced."""
+    if not os.path.exists(paths.workflow):
+        _write(paths, {"defaults": defaults(), "projects": {}})
 
 
-def _list(states, emit):
-    for number, step in enumerate(STEPS, 1):
-        mark = "[ ]" if states[step] == "off" else "[x]"
-        emit(f"  {number}. {mark} {step:<13}{states[step]:<10}{MEANING[step]}")
+def save_defaults(paths, states):
+    """Make `states` (a state for every step) the defaults, keeping the projects' overrides."""
+    data = read(paths)
+    data["defaults"] = dict(states)
+    _write(paths, data)
 
 
-def checklist(states, read_line, emit):
-    """Show every step with its state; Enter keeps the choices, a step's number cycles its state
-    (automatic, ask, off). Returns the new states; the end of the input keeps what is chosen."""
-    states = dict(states)
-    emit("Workflow: what the agent does by itself in a project (every step starts checked and automatic).")
-    _list(states, emit)
-    emit("Type a step's number to change its state (automatic, ask, off); press Enter to keep these.")
-    while True:
-        try:
-            line = read_line().strip()
-        except EOFError:
-            return states
-        if not line:
-            return states
-        if line.isdigit() and 1 <= int(line) <= len(STEPS):
-            step = STEPS[int(line) - 1]
-            states[step] = cycle(states[step])
-            _list(states, emit)
-
-
-def configure(paths, ask, read_line, emit):
-    """The global install's part: with a terminal, the checklist from the saved defaults; without one,
-    write the defaults when no file exists. A file that is there is never replaced without asking."""
-    if not ask:
-        if not os.path.exists(paths.workflow):
-            _write(paths, {"defaults": defaults(), "projects": {}})
+def save_overrides(paths, root, changes):
+    """Add `changes` ({step: state}) to the project's overrides."""
+    if not changes:
         return
     data = read(paths)
-    data["defaults"] = checklist(configured(data), read_line, emit)
+    data["projects"].setdefault(root, {}).update(changes)
     _write(paths, data)
 
 

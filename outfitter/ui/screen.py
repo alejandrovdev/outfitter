@@ -1,0 +1,206 @@
+"""The curses renderer: draws a sequence's step and feeds it the keys pressed.
+
+    layout(widget, number, total, width, height)   the lines to draw, without curses
+    palette(has_colors, colors, no_color)          how much color the terminal takes
+    Painter                                        the curses attributes of the lines
+    key_name(code)                                 a key curses read, as the widgets name it
+    run(sequence)                                  ask a sequence on the terminal
+
+Every step is a title, a one-line hint of the keys, the widget's rows and an error line, every
+line cut to the width and the rows scrolled to keep the cursor in view, so any size of terminal
+draws without failing. The title and error are colored when the terminal has colors, and keep
+bold, dim and reverse without them or with NO_COLOR set. CannotStart says that curses could not
+take the terminal; whoever asked falls back to plain questions.
+"""
+
+import os
+
+from .sequence import RUNNING
+from .widgets import BACKSPACE, CTRL_C, DOWN, ENTER, ESC, LEFT, RIGHT, UP, typed
+
+TITLE, HINT, ROW, FOCUS, ERROR = "title", "hint", "row", "focus", "error"
+PLAIN, BASIC, FULL = "plain", "basic", "full"
+TITLE_TEXT = 30  # a cyan that also reads on a light background
+ON_ACCENT = 16  # the text of the line under the cursor, on the accent
+ACCENT = 51  # the line under the cursor
+RED_TEXT = 160  # the error
+
+
+class CannotStart(Exception):
+    """curses could not take the terminal."""
+
+
+def layout(widget, number, total, width, height):
+    """What to draw, as (text, style) lines: at most `height` lines, each shorter than `width`
+    (the last column is never written, where curses fails)."""
+    room = max(width - 1, 0)
+    rows = [(text, FOCUS if focused else ROW) for text, focused in widget.rows()]
+    focus = next((index for index, (_, style) in enumerate(rows) if style == FOCUS), 0)
+    title = ("%d/%d  %s" % (number, total, widget.title), TITLE)
+    error = [("", ROW), (widget.error, ERROR)] if widget.error else []
+    head = [title, (widget.hint, HINT), ("", ROW)]
+    space = height - len(head) - len(error)
+    if space < 1:  # too low for everything: the title, the line under the cursor, the error
+        essential = [title] + rows[focus : focus + 1] + ([(widget.error, ERROR)] if widget.error else [])
+        lines = essential[: max(height, 0)]
+    else:
+        start = max(0, min(focus - space // 2, len(rows) - space))
+        lines = head + rows[start : start + space] + error
+    return [(text[:room], style) for text, style in lines]
+
+
+def palette(has_colors, colors, no_color):
+    """How much color to use: FULL with 256 colors, BASIC with fewer, PLAIN without any or
+    when NO_COLOR asks for none."""
+    if no_color or not has_colors:
+        return PLAIN
+    return FULL if colors >= 256 else BASIC
+
+
+def no_color(environ):
+    """Whether NO_COLOR asks for no color: set and not empty, as no-color.org defines it."""
+    return bool(environ.get("NO_COLOR"))
+
+
+class Painter:
+    """The curses attribute of each kind of line, for a depth of color. A color pair is made
+    the first time it is asked for."""
+
+    def __init__(self, curses, depth):
+        self.curses = curses
+        self.depth = depth
+        self.pairs = {}
+
+    def pair(self, foreground, background):
+        key = (foreground, background)
+        if key not in self.pairs:
+            self.pairs[key] = len(self.pairs) + 1
+            self.curses.init_pair(self.pairs[key], foreground, background)
+        return self.curses.color_pair(self.pairs[key])
+
+    def style(self, style):
+        curses = self.curses
+        if self.depth == FULL:
+            if style == TITLE:
+                return self.pair(TITLE_TEXT, -1) | curses.A_BOLD
+            if style == FOCUS:
+                return self.pair(ON_ACCENT, ACCENT)
+            if style == ERROR:
+                return self.pair(RED_TEXT, -1) | curses.A_BOLD
+        elif self.depth == BASIC:
+            if style == TITLE:
+                return self.pair(curses.COLOR_CYAN, -1) | curses.A_BOLD
+            if style == ERROR:
+                return self.pair(curses.COLOR_RED, -1) | curses.A_BOLD
+        plain = {TITLE: curses.A_BOLD, HINT: curses.A_DIM, ROW: curses.A_NORMAL, FOCUS: curses.A_REVERSE, ERROR: curses.A_BOLD}
+        return plain[style]
+
+
+def named_keys():
+    import curses
+
+    return {
+        curses.KEY_UP: UP,
+        curses.KEY_DOWN: DOWN,
+        curses.KEY_LEFT: LEFT,
+        curses.KEY_RIGHT: RIGHT,
+        curses.KEY_ENTER: ENTER,
+        curses.KEY_BACKSPACE: BACKSPACE,
+        10: ENTER,
+        13: ENTER,
+        27: ESC,
+        127: BACKSPACE,
+        8: BACKSPACE,
+        3: CTRL_C,
+    }
+
+
+def key_name(code):
+    """A key as the widgets name it; None for a key they do not take. `code` is what
+    curses read: a character, or a number (a key's code from 256 on, else a character's)."""
+    named = named_keys()
+    if isinstance(code, str):
+        if len(code) != 1:
+            return None
+        if ord(code) < 256 and ord(code) in named:
+            return named[ord(code)]
+        return code if typed(code) else None
+    if code in named:
+        return named[code]
+    if 0 <= code < 256 and typed(chr(code)):
+        return chr(code)
+    return None
+
+
+def put(window, row, column, text, attribute):
+    import curses
+
+    try:
+        window.addstr(row, column, text, attribute)
+    except curses.error:
+        pass  # a terminal that shrank while drawing: the next key draws again
+
+
+def draw(window, sequence, painter):
+    """The step, as the layout."""
+    height, width = window.getmaxyx()
+    window.erase()
+    number, total = sequence.step()
+    for row, (text, style) in enumerate(layout(sequence.widget, number, total, width, height)):
+        put(window, row, 0, text, painter.style(style))
+    window.refresh()
+
+
+def drive(window, sequence, painter):
+    """Draw and read keys until the sequence ends."""
+    import curses
+
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass  # a terminal that cannot hide its cursor
+    try:
+        curses.set_escdelay(25)  # Esc is a key here, not the start of another
+    except (AttributeError, curses.error):
+        pass
+    window.keypad(True)
+    try:
+        while sequence.state == RUNNING:
+            draw(window, sequence, painter)
+            try:
+                code = window.get_wch()
+            except curses.error:  # a signal interrupted the read
+                continue
+            name = key_name(code)
+            if name is not None:
+                sequence = sequence.press(name)
+    except KeyboardInterrupt:
+        sequence = sequence.quit()
+    return sequence
+
+
+def run(sequence):
+    """Ask a sequence on the terminal; CannotStart when curses cannot take it."""
+    try:
+        import curses
+    except ImportError as error:
+        raise CannotStart(str(error))
+    started = []
+
+    def inside(window):
+        started.append(True)
+        depth = palette(curses.has_colors(), getattr(curses, "COLORS", 0), no_color(os.environ))
+        try:
+            # curses.wrapper starts colors, which would paint white on black; keep the
+            # terminal's own colors, light or dark.
+            curses.use_default_colors()
+        except curses.error:
+            depth = PLAIN  # colored text would sit on black
+        return drive(window, sequence, Painter(curses, depth))
+
+    try:
+        return curses.wrapper(inside)
+    except curses.error as error:
+        if started:
+            raise
+        raise CannotStart(str(error))
