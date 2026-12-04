@@ -16,7 +16,7 @@ import tempfile
 import time
 
 from . import browser, cdp, keychain
-from .installer import write_atomic
+from .installer import git_environment, write_atomic
 
 KEY_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DEFAULT_TIMEOUT = 10.0
@@ -76,6 +76,7 @@ def _not_ignored(path):
             capture_output=True,
             check=False,
             timeout=10,
+            env=git_environment(),
         )
     except (OSError, subprocess.SubprocessError):
         return False

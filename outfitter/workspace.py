@@ -4,7 +4,7 @@ Outfitter adds three things to a project and records each in `OUTFITTER_HOME/wor
 (keyed by the project root), so it removes only what it added:
 
 * an MCP server `outfitter-browser` in Claude Code's local scope, run through `claude`;
-* the rules `Read(./.env)` and `Read(./.env.*)` in `permissions.deny` of
+* the rules `Read(./.env)`, `Read(./.env.*)`, `Read(./**/*.p8)` and `Read(./**/*.pem)` in `permissions.deny` of
   `.claude/settings.local.json`;
 * the line `.claude/settings.local.json` in the repository's `.git/info/exclude`.
 """
@@ -16,22 +16,29 @@ import shutil
 import subprocess
 
 from . import paths as paths_module
-from .installer import InstallerError, check_locations, read_state, write_atomic
+from .installer import InstallerError, check_locations, git_environment, read_state, write_atomic
 from .paths import Paths
 
 PLAYWRIGHT_MCP = "@playwright/mcp@0.0.86"
 SERVER = "outfitter-browser"
-RULES = ("Read(./.env)", "Read(./.env.*)")
+RULES = ("Read(./.env)", "Read(./.env.*)", "Read(./**/*.p8)", "Read(./**/*.pem)")
 SETTINGS = ".claude/settings.local.json"
 NOT_OURS = "not added by outfitter"
 
 
-def mcp_config():
-    """The server's configuration; it changes with the pinned package and the port."""
+def mcp_config(paths):
+    """The server's configuration; it changes with the pinned package, the port and the state folder."""
     return {
         "type": "stdio",
         "command": "npx",
-        "args": ["-y", PLAYWRIGHT_MCP, "--cdp-endpoint", f"http://127.0.0.1:{paths_module.cdp_port()}"],
+        "args": [
+            "-y",
+            PLAYWRIGHT_MCP,
+            "--cdp-endpoint",
+            f"http://127.0.0.1:{paths_module.cdp_port()}",
+            "--output-dir",
+            os.path.join(paths.home, "browser-output"),
+        ],
     }
 
 
@@ -44,18 +51,27 @@ def _run(command, cwd):
 
 
 def _git(root, *args):
+    """Run git for the folder `root` only: the environment must not point it elsewhere."""
     try:
-        return _run(["git", "-C", root, *args], root)
+        return subprocess.run(
+            ["git", "-C", root, *args], cwd=root, capture_output=True, text=True, check=False, env=git_environment()
+        )
     except OSError:
         return None
 
 
 def project_root(cwd):
-    """The git top-level of `cwd` when it is inside a repository, else `cwd` itself."""
+    """The main checkout of the repository that holds `cwd` (the folder with the common git
+    directory, so a linked worktree gives its main checkout), else `cwd` itself."""
     cwd = os.path.realpath(cwd)
-    found = _git(cwd, "rev-parse", "--show-toplevel")
+    found = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if found is not None and found.returncode == 0 and found.stdout.strip():
-        return os.path.realpath(found.stdout.strip())
+        common = os.path.realpath(found.stdout.strip())
+        if os.path.basename(common) == ".git":
+            return os.path.dirname(common)
+        top = _git(cwd, "rev-parse", "--show-toplevel")  # a submodule or a separate git directory
+        if top is not None and top.returncode == 0 and top.stdout.strip():
+            return os.path.realpath(top.stdout.strip())
     return cwd
 
 
@@ -160,7 +176,7 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     root = project_root(cwd)
     ledger = read_ledger(paths)
     old = ledger.get(root, {})
-    config = mcp_config()
+    config = mcp_config(paths)
     digest = config_hash(config)
     server = f"MCP server {SERVER}"
     steps = []

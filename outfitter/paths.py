@@ -71,6 +71,10 @@ class Paths:
         return os.path.join(self.home, "logs")
 
     @property
+    def browser_output(self):
+        return os.path.join(self.home, "browser-output")
+
+    @property
     def chrome_log(self):
         return os.path.join(self.logs, "chrome.log")
 

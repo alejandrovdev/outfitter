@@ -300,6 +300,18 @@ def _proceed(plan, emit, confirm, dry_run, preserved_word):
 LEFTOVERS = "it holds files outfitter did not create"
 
 
+GIT_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX")
+
+
+def git_environment():
+    """The environment for a git call about one folder: nothing in it may point git elsewhere."""
+    return {k: v for k, v in os.environ.items() if k not in GIT_VARIABLES}
+
+
+def _quoted(text):
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
 def NOTIFY_ITEMS(paths):
     """The phone notification settings (the bot token is in the Keychain, removed on purge)."""
     return (paths.notify_file,)
@@ -307,7 +319,7 @@ def NOTIFY_ITEMS(paths):
 
 def BROWSER_ITEMS(paths):
     """The dedicated browser's profile, record and logs: outfitter's own items."""
-    return (paths.profile, paths.browser_record, paths.logs)
+    return (paths.profile, paths.browser_record, paths.logs, paths.browser_output)
 
 
 def _remove_item(path):
@@ -318,7 +330,7 @@ def _remove_item(path):
 
 
 def _leftovers(paths):
-    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths))}
+    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces)}
     try:
         return sorted(n for n in os.listdir(paths.home) if n not in own)
     except OSError:
@@ -327,7 +339,7 @@ def _leftovers(paths):
 
 def _purge_home(paths, emit):
     """Delete outfitter's own items, then the folder if nothing else is in it. True if kept."""
-    for item in (paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths)):
+    for item in (paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces):
         _remove_item(item)
     if keychain.delete(keychain.SERVICE, keychain.BOT_TOKEN_ACCOUNT):
         emit(f"removed  Keychain item {keychain.SERVICE}/{keychain.BOT_TOKEN_ACCOUNT}")
@@ -391,7 +403,14 @@ def uninstall(paths: Paths, *, purge=False, dry_run=False, confirm=None, emit=pr
         emit_error(f"outfitter: refusing to purge {paths.home}: it has no {os.path.basename(paths.marker)} marker")
         return 1
     if purge:
-        from . import browser  # imported here: browser itself builds on this module
+        from . import browser, workspace  # imported here: both build on this module
+
+        equipped = sorted(workspace.read_ledger(paths))
+        if equipped:
+            emit_error("outfitter: refusing to purge: these projects are still equipped; take each back first:")
+            for project in equipped:
+                emit_error(f"  {project}: outfitter uninstall --scope workspace --cwd {_quoted(project)}")
+            return 1
 
         if browser.running_record(paths) is not None:
             emit_error("outfitter: stop the browser first: outfitter browser stop")

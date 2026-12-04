@@ -29,14 +29,22 @@ FAKE_CLAUDE = textwrap.dedent(
     """
 )
 
-RULES = ["Read(./.env)", "Read(./.env.*)"]
+RULES = ["Read(./.env)", "Read(./.env.*)", "Read(./**/*.p8)", "Read(./**/*.pem)"]
+NEW_RULES = ["Read(./**/*.p8)", "Read(./**/*.pem)"]
 
 
-def mcp_json(port=9333, package="@playwright/mcp@0.0.86"):
+def mcp_json(home, port=9333, package="@playwright/mcp@0.0.86"):
     return {
         "type": "stdio",
         "command": "npx",
-        "args": ["-y", package, "--cdp-endpoint", f"http://127.0.0.1:{port}"],
+        "args": [
+            "-y",
+            package,
+            "--cdp-endpoint",
+            f"http://127.0.0.1:{port}",
+            "--output-dir",
+            os.path.join(str(home), "browser-output"),
+        ],
     }
 
 
@@ -165,16 +173,16 @@ class Mcp(Workspace):
         calls = self.calls()
         self.assertEqual(calls[0]["args"], ["mcp", "get", "outfitter-browser"])
         self.assertEqual(calls[1]["args"][:5], ["mcp", "add-json", "-s", "local", "outfitter-browser"])
-        self.assertEqual(json.loads(calls[1]["args"][5]), mcp_json())
+        self.assertEqual(json.loads(calls[1]["args"][5]), mcp_json(self.state_dir))
         self.assertEqual(len(calls), 2)
-        self.assertEqual(self.servers(), {"outfitter-browser": mcp_json()})
+        self.assertEqual(self.servers(), {"outfitter-browser": mcp_json(self.state_dir)})
         self.assertIn("added  MCP server outfitter-browser", result.stdout.splitlines())
 
     def test_port_comes_from_the_environment(self):
         self.install_global()
         self.env["OUTFITTER_CDP_PORT"] = "9444"
         self.assertEqual(self.ws().returncode, 0)
-        self.assertEqual(self.servers()["outfitter-browser"], mcp_json(port=9444))
+        self.assertEqual(self.servers()["outfitter-browser"], mcp_json(self.state_dir, port=9444))
 
     def test_a_server_outfitter_did_not_add_is_preserved(self):
         self.install_global()
@@ -202,7 +210,7 @@ class Mcp(Workspace):
         )
         self.assertEqual(self.calls()[-1]["args"][1], "add-json")
         self.assertEqual(len(self.calls()), 3)
-        self.assertEqual(self.servers()["outfitter-browser"], mcp_json(port=9555))
+        self.assertEqual(self.servers()["outfitter-browser"], mcp_json(self.state_dir, port=9555))
         self.assertNotEqual(self.entry()["mcp"], before)
         self.assertIn("updated  MCP server outfitter-browser", result.stdout.splitlines())
 
@@ -211,7 +219,7 @@ class Mcp(Workspace):
         self.ws()
         (self.bin / "servers.json").write_text("{}")
         self.assertEqual(self.ws().returncode, 0)
-        self.assertEqual(self.servers(), {"outfitter-browser": mcp_json()})
+        self.assertEqual(self.servers(), {"outfitter-browser": mcp_json(self.state_dir)})
 
     def test_a_failing_add_is_reported_and_not_recorded(self):
         self.install_global()
@@ -230,7 +238,7 @@ class Permissions(Workspace):
         self.install_global()
         self.assertEqual(self.ws().returncode, 0)
         self.assertEqual(json.loads(self.settings.read_text()), {"permissions": {"deny": RULES}})
-        self.assertEqual(self.entry()["rules"], RULES)
+        self.assertEqual(self.entry()["rules"], sorted(RULES))
 
     def test_keeps_every_other_key_rule_and_the_mode(self):
         self.install_global()
@@ -247,9 +255,9 @@ class Permissions(Workspace):
         self.assertEqual(data["model"], "x")
         self.assertEqual(data["hooks"], {"a": [1]})
         self.assertEqual(data["permissions"]["allow"], ["Bash(ls)"])
-        self.assertEqual(data["permissions"]["deny"], ["Read(./.env)", "Bash(rm:*)", "Read(./.env.*)"])
+        self.assertEqual(data["permissions"]["deny"], ["Read(./.env)", "Bash(rm:*)", "Read(./.env.*)", *NEW_RULES])
         self.assertEqual(stat.S_IMODE(self.settings.stat().st_mode), 0o640)
-        self.assertEqual(self.entry()["rules"], ["Read(./.env.*)"])  # only what outfitter added
+        self.assertEqual(self.entry()["rules"], sorted(["Read(./.env.*)", *NEW_RULES]))  # only what outfitter added
 
     def test_a_file_that_is_not_an_object_is_left_untouched(self):
         self.install_global()
@@ -318,7 +326,7 @@ class Ledger(Workspace):
         entry = self.entry()
         self.assertEqual(set(entry), {"mcp", "rules", "exclude"})
         self.assertRegex(entry["mcp"], r"^[0-9a-f]{64}$")
-        self.assertEqual(entry["rules"], RULES)
+        self.assertEqual(entry["rules"], sorted(RULES))
         self.assertIs(entry["exclude"], True)
 
     def test_dry_run_changes_nothing(self):
@@ -345,7 +353,7 @@ class Ledger(Workspace):
         self.env["OUTFITTER_CDP_PORT"] = "9666"
         result = self.run_cli("install", "--scope", "workspace", "--cwd", str(self.project), "--dry-run")
         self.assertIn("would update  MCP server outfitter-browser", result.stdout.splitlines())
-        self.assertEqual(self.servers()["outfitter-browser"], mcp_json())
+        self.assertEqual(self.servers()["outfitter-browser"], mcp_json(self.state_dir))
         (self.bin / "servers.json").write_text(json.dumps({"outfitter-browser": {}}))
         self.ledger.write_text(json.dumps({"workspaces": {}}))
         result = self.run_cli("install", "--scope", "workspace", "--cwd", str(self.project), "--dry-run")
@@ -407,7 +415,7 @@ class Uninstall(Workspace):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(self.settings.read_text(), "[]")
         self.assertIn("preserved, not removed", result.stdout)
-        self.assertEqual(self.entry()["rules"], RULES)  # still recorded
+        self.assertEqual(self.entry()["rules"], sorted(RULES))  # still recorded
 
     def test_unknown_project_has_nothing_to_remove(self):
         self.install_global()
@@ -424,6 +432,208 @@ class Uninstall(Workspace):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("would remove  MCP server outfitter-browser", result.stdout.splitlines())
         self.assertEqual(before, (self.settings.read_bytes(), self.ledger.read_bytes(), self.servers()))
+
+
+class Worktree(Workspace):
+    def linked(self):
+        """A repository in self.project with one commit and a linked worktree; returns the worktree."""
+        self.git_init()
+        git = ["git", "-C", self.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "first"], check=True)
+        folder = self.tmp / "linked"
+        subprocess.run([*git, "worktree", "add", "-q", str(folder), "-b", "side"], check=True)
+        return type(self.project)(os.path.realpath(folder))
+
+    def test_install_from_a_worktree_equips_the_main_checkout(self):
+        self.install_global()
+        linked = self.linked()
+        result = self.ws(cwd=linked)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.settings.exists())
+        self.assertFalse((linked / ".claude").exists())
+        self.assertEqual({c["cwd"] for c in self.calls()}, {self.root})
+        self.assertEqual(list(json.loads(self.ledger.read_text())["workspaces"]), [self.root])
+        self.assertEqual(self.ws(cwd=self.project).stdout.splitlines()[-1], f"Project {self.root} is up to date.")
+
+    def test_uninstall_from_a_worktree_removes_the_main_checkouts_equipment(self):
+        self.install_global()
+        linked = self.linked()
+        self.assertEqual(self.ws(cwd=self.project).returncode, 0)
+        result = self.ws("uninstall", cwd=linked)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.servers(), {})
+        self.assertEqual(json.loads(self.ledger.read_text()), {"workspaces": {}})
+
+    def test_doctor_from_a_worktree_finds_the_project(self):
+        self.install_global()
+        linked = self.linked()
+        self.assertEqual(self.ws(cwd=self.project).returncode, 0)
+        result = self.run_cli("doctor", "--scope", "workspace", "--cwd", str(linked), "--json")
+        found = {c["check"]: c for c in json.loads(result.stdout)}
+        self.assertEqual(found["project"]["status"], "ok")
+        self.assertEqual(found["project"]["detail"], self.root)
+
+    def test_a_subfolder_of_a_worktree_resolves_the_same_way(self):
+        self.install_global()
+        sub = self.linked() / "a"
+        sub.mkdir()
+        self.assertEqual(self.ws(cwd=sub).returncode, 0)
+        self.assertEqual({c["cwd"] for c in self.calls()}, {self.root})
+
+
+class Scope(Workspace):
+    def test_the_browser_server_writes_into_the_state_folder(self):
+        self.install_global()
+        self.assertEqual(self.ws().returncode, 0)
+        args = self.servers()["outfitter-browser"]["args"]
+        self.assertEqual(args[-2:], ["--output-dir", str(self.state_dir / "browser-output")])
+
+    def test_a_server_without_the_output_dir_is_replaced_on_the_next_install(self):
+        self.install_global()
+        self.assertEqual(self.ws().returncode, 0)
+        old = mcp_json(self.state_dir)
+        old["args"] = old["args"][:-2]
+        (self.bin / "servers.json").write_text(json.dumps({"outfitter-browser": old}))
+        stale = json.loads(self.ledger.read_text())
+        from outfitter import workspace
+
+        stale["workspaces"][self.root]["mcp"] = workspace.config_hash(old)
+        self.ledger.write_text(json.dumps(stale))
+        open(self.bin / "calls.log", "w").close()
+        result = self.ws()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("updated  MCP server outfitter-browser", result.stdout.splitlines())
+        self.assertEqual(self.servers()["outfitter-browser"], mcp_json(self.state_dir))
+
+    def test_the_key_file_rules_are_added_to_an_equipped_project_and_removed_on_uninstall(self):
+        self.install_global()
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps({"permissions": {"deny": ["Read(./.env)", "Read(./.env.*)"]}}))
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.deny(), RULES)
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        self.assertEqual(self.deny(), ["Read(./.env)", "Read(./.env.*)"])
+
+    def test_uninstall_removes_exactly_the_rules_outfitter_added(self):
+        self.install_global()
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps({"permissions": {"deny": ["Read(./**/*.pem)"]}}))
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        self.assertEqual(self.deny(), ["Read(./**/*.pem)"])
+
+
+class Environment(Workspace):
+    def test_a_git_dir_in_the_environment_does_not_move_the_project(self):
+        self.install_global()
+        other = self.tmp / "other"
+        other.mkdir()
+        self.git_init(other)
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"):
+            self.env[name] = str(other / ".git")
+        result = self.ws()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(json.loads(self.ledger.read_text())["workspaces"]), [self.root])
+        self.assertTrue(self.settings.exists())
+        self.assertFalse((other / ".claude").exists())
+        found = {c["check"]: c for c in json.loads(self.run_cli("doctor", "--scope", "workspace", "--cwd", self.root, "--json").stdout)}
+        self.assertEqual(found["project"]["status"], "ok")
+        self.assertEqual(found["project"]["detail"], self.root)
+
+
+class Layouts(Workspace):
+    def git(self, folder, *args):
+        base = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*base, *args], check=True, capture_output=True)
+
+    def committed(self, name):
+        folder = self.tmp / name
+        folder.mkdir()
+        self.git_init(folder)
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "first")
+        return folder
+
+    def test_a_worktree_of_a_bare_repository_is_its_own_project(self):
+        self.install_global()
+        source = self.committed("source")
+        bare = self.tmp / "bare.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(source), str(bare)], check=True)
+        folder = self.tmp / "wt"
+        self.git(bare, "worktree", "add", "-q", str(folder), "-b", "side")
+        folder = os.path.realpath(folder)
+        result = self.ws(cwd=folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({c["cwd"] for c in self.calls()}, {folder})
+        self.assertEqual(list(json.loads(self.ledger.read_text())["workspaces"]), [folder])
+
+    def test_a_submodule_is_its_own_project(self):
+        self.install_global()
+        sub = self.committed("sub")
+        top = self.committed("top")
+        self.git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "inner")
+        inner = os.path.realpath(top / "inner")
+        result = self.ws(cwd=inner)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({c["cwd"] for c in self.calls()}, {inner})
+        self.assertEqual(list(json.loads(self.ledger.read_text())["workspaces"]), [inner])
+
+
+class Purge(Workspace):
+    def test_purge_refuses_while_projects_are_equipped(self):
+        self.install_global()
+        self.assertEqual(self.ws().returncode, 0)
+        for extra in ("--yes", "--dry-run"):
+            before = sorted(os.listdir(self.state_dir))
+            result = self.run_cli("uninstall", "--purge", extra)
+            self.assertEqual(result.returncode, 1, extra)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(self.root, result.stderr)
+            self.assertIn(f"outfitter uninstall --scope workspace --cwd '{self.root}'", result.stderr)
+            self.assertEqual(sorted(os.listdir(self.state_dir)), before)
+            self.assertTrue(self.skill.exists())
+
+    def test_purge_goes_ahead_once_the_projects_are_taken_back(self):
+        self.install_global()
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        self.assertTrue(self.ledger.exists())  # an empty ledger is left behind
+        result = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.state_dir.exists())
+
+    def test_the_dry_run_predicts_the_purge_with_an_empty_ledger(self):
+        self.install_global()
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        dry = self.run_cli("uninstall", "--purge", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn(f"would remove  {self.state_dir}", dry.stdout.splitlines())
+        self.assertNotIn("would keep", dry.stdout)
+        real = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(real.returncode, dry.returncode)
+        self.assertIn(f"removed  {self.state_dir}", real.stdout.splitlines())
+        self.assertFalse(self.state_dir.exists())
+
+    def test_a_symlinked_browser_output_is_unlinked_and_its_target_survives(self):
+        self.install_global()
+        target = self.tmp / "elsewhere"
+        target.mkdir()
+        (target / "keep.png").write_bytes(b"x")
+        os.symlink(target, self.state_dir / "browser-output")
+        result = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.state_dir.exists())
+        self.assertEqual((target / "keep.png").read_bytes(), b"x")
+
+    def test_purge_removes_the_browser_output_folder(self):
+        self.install_global()
+        out = self.state_dir / "browser-output"
+        out.mkdir()
+        (out / "shot.png").write_bytes(b"x")
+        result = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("kept", result.stdout)
+        self.assertFalse(self.state_dir.exists())
 
 
 class Help(unittest.TestCase):
