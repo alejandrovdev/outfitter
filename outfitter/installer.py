@@ -332,7 +332,7 @@ def _remove_item(path):
 
 
 def _leftovers(paths):
-    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces)}
+    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces, paths.workflow)}
     try:
         return sorted(n for n in os.listdir(paths.home) if n not in own)
     except OSError:
@@ -341,7 +341,7 @@ def _leftovers(paths):
 
 def _purge_home(paths, emit):
     """Delete outfitter's own items, then the folder if nothing else is in it. True if kept."""
-    for item in (paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces):
+    for item in (paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces, paths.workflow):
         _remove_item(item)
     for item in (paths.state, paths.marker):
         if os.path.lexists(item):

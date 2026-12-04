@@ -16,6 +16,11 @@ prints (that is how the project install and `outfitter sync` happen), and tell t
 once, in one line. For any other failed check, show it to the person and ask before running
 the command the report prints: some fixes delete files or install software.
 
+Also run `outfitter workflow show --scope workspace --json` and follow it for the rest of the
+work. Each step (`worktree`, `commit`, `pull-request`, `merge`, `cleanup`, `signalbox`,
+`porchlight`) has a state: `automatic` means do it yourself without asking, `ask` means ask the
+person before you do it, `off` means skip it. A tool shown with `installed: false` is off.
+
 ## 2. Study the project, then wait
 
 - Work out what the project is trying to do and what it needs.

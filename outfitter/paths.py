@@ -10,6 +10,8 @@ OUTFITTER_SECURITY    the macOS `security` executable (default /usr/bin/security
 OUTFITTER_OSASCRIPT   the `osascript` executable (default /usr/bin/osascript)
 OUTFITTER_NPX         the `npx` executable (default: `npx` on PATH)
 OUTFITTER_NODE        the `node` executable (default: `node` on PATH)
+OUTFITTER_SIGNALBOX   the `signalbox` executable (default: `signalbox` on PATH)
+OUTFITTER_PORCHLIGHT  the `porchlight` executable (default: `porchlight` on PATH)
 OUTFITTER_CLAUDE_JSON Claude Code's configuration file (default ~/.claude.json); doctor only reads it
 OUTFITTER_BROWSER_TIMEOUT  seconds to wait for the browser to start or stop (default 15)
 
@@ -51,6 +53,10 @@ class Paths:
     @property
     def workspaces(self):
         return os.path.join(self.home, WORKSPACES_FILE)
+
+    @property
+    def workflow(self):
+        return os.path.join(self.home, "workflow.json")
 
     @property
     def profile(self):
@@ -109,6 +115,11 @@ def npx_command():
 def node_command():
     """The `node` executable."""
     return os.environ.get("OUTFITTER_NODE") or "node"
+
+
+def tool_command(name):
+    """The executable of a linked tool (`signalbox` or `porchlight`): its OUTFITTER_ variable, else its name."""
+    return os.environ.get(f"OUTFITTER_{name.upper()}") or name
 
 
 def claude_json():

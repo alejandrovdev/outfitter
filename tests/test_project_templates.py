@@ -3,6 +3,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tests import NO_TOOLS
 from tests.test_skill import SKILL, SKILL_DIR, frontmatter
 
 PROJECT = SKILL_DIR / "templates" / "project"
@@ -39,7 +40,7 @@ class Templates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             before = sorted(os.listdir(work))
             done = subprocess.run(
-                ["sh", str(PROJECT / "doctor")], cwd=work, capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": work}
+                ["sh", str(PROJECT / "doctor")], cwd=work, capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": work, **NO_TOOLS}
             )
             self.assertEqual(sorted(os.listdir(work)), before)
             self.assertIn(done.returncode, (0, 1))

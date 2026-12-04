@@ -158,3 +158,11 @@ class ContentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkflowStepTests(unittest.TestCase):
+    def test_the_first_step_reads_and_follows_the_workflow_settings(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertIn("outfitter workflow show --scope workspace --json", text)
+        for word in ("automatic", "ask", "off"):
+            self.assertIn(word, text)

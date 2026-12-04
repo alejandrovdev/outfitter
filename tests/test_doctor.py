@@ -357,9 +357,10 @@ class Workspace(Doctor):
         self.assertEqual(result.returncode, 0, found)
         self.assertEqual({item["status"] for item in found.values()} - {"ok"}, {"info"})
         self.assertEqual(found["stack-record"]["status"], "info")
+        self.assertEqual(found["workflow"]["status"], "info")
         self.assertEqual(
             list(found),
-            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "exclude", "stack-record", "project-doctor"],
+            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "exclude", "stack-record", "project-doctor", "workflow"],
         )
         self.assertIn(self.root, found["project"]["detail"])
 
