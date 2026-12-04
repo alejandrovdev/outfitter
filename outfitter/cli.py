@@ -10,7 +10,7 @@ import getpass
 import os
 import sys
 
-from . import __version__, browser, doctor, installer, notify, paths, secrets, workspace
+from . import __version__, browser, doctor, installer, notify, paths, secret_run, secrets, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -191,6 +191,20 @@ def parser():
         description="Write a Keychain item to a .env file (mode 0600). The value is never printed.",
     )
     target(out, required_env=True)
+    run = moves.add_parser(
+        "run",
+        usage="outfitter secret run --env NAME=<service>/<account> [--env ...] -- <command> [args ...]",
+        help="Run a command with Keychain items in its environment.",
+        description="Run a command with Keychain items in its environment: each --env NAME=<service>/<account> "
+        "is read from the Keychain at run time and set as NAME for the command only. Values never touch a file "
+        "or the conversation: no .env is written, and the command's standard output and error come back with "
+        "every value replaced by ******** (also when a value is split across reads). Standard input reaches "
+        "the command; its exit code is returned (128 plus the signal number when a signal ended it; 127 when "
+        "it cannot start). Limits: the command's output is a pipe, not a terminal; a command can still write a "
+        "value where the mask does not see it, such as a file or the network.",
+    )
+    run.add_argument("--env", dest="bindings", action="append", default=[], metavar="NAME=<service>/<account>", help="the variable to set and the Keychain item holding its value (repeatable)")
+    run.add_argument("argv", nargs="*", metavar="command", help="the command and its arguments, after --")
     return root
 
 
@@ -233,6 +247,8 @@ def run_notify(args):
 def run_secret(args):
     where = paths.from_environment()
     options = dict(emit=print, emit_error=lambda text: print(text, file=sys.stderr))
+    if args.action == "run":  # needs only the Keychain, not the install
+        return secret_run.run(args.bindings, args.argv, emit_error=options["emit_error"])
     try:
         if not notify.require_install(where, options["emit_error"]):
             return 1
@@ -326,8 +342,13 @@ def main(argv=None):
             commands.error("name an action: setup, send, wait or status")
         if args.command == "secret":
             if args.action is None:
-                commands.error("name an action: set, capture, download or export")
-            if args.action != "download" and (args.env is None) != (args.key is None):
+                commands.error("name an action: set, capture, download, export or run")
+            if args.action == "run":
+                if not args.bindings:
+                    commands.error("name at least one --env NAME=<service>/<account>")
+                if not args.argv:
+                    commands.error("name the command to run after --")
+            elif args.action != "download" and (args.env is None) != (args.key is None):
                 commands.error("--env and --key go together")
             if args.action in ("capture", "download") and args.timeout <= 0:
                 commands.error("--timeout must be greater than zero")
