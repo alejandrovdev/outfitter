@@ -38,14 +38,28 @@ def safe_url(url):
 
 
 def list_pages(port, timeout=5.0):
-    """The page targets of the browser listening on 127.0.0.1:<port>."""
+    """The page targets of the browser listening on 127.0.0.1:<port> (no proxy, one total deadline)."""
+    failure = CdpError("GET /json/list: the browser did not give a list of pages")
+    deadline = time.monotonic() + timeout
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{int(port)}/json/list", timeout=timeout) as reply:
-            targets = json.loads(reply.read(MAX_MESSAGE))
+        chunks, size = [], 0
+        with opener.open(f"http://127.0.0.1:{int(port)}/json/list", timeout=timeout) as reply:
+            while True:
+                if time.monotonic() >= deadline:
+                    raise failure
+                chunk = reply.read1(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+                if size > MAX_MESSAGE:
+                    raise failure
+        targets = json.loads(b"".join(chunks))
     except (OSError, ValueError):
-        raise CdpError("GET /json/list: the browser did not give a list of pages") from None
+        raise failure from None
     if not isinstance(targets, list):
-        raise CdpError("GET /json/list: the browser did not give a list of pages")
+        raise failure
     return [t for t in targets if isinstance(t, dict) and t.get("type") == "page"]
 
 
@@ -163,7 +177,7 @@ class Connection:
 
     def _read_message(self, deadline):
         """The next text message; pings are answered, fragments joined."""
-        parts, started = [], False
+        parts, started, total = [], False, 0
         while True:
             fin, opcode, payload = self._read_frame(deadline)
             if opcode == PING:
@@ -183,11 +197,11 @@ class Connection:
                 parts.append(payload)
             else:
                 raise CdpError("unexpected frame")
+            total += len(payload)
+            if total > MAX_MESSAGE:
+                raise CdpError("message too large")
             if fin:
-                data = b"".join(parts)
-                if len(data) > MAX_MESSAGE:
-                    raise CdpError("message too large")
-                return data
+                return b"".join(parts)
 
     # -- commands --------------------------------------------------------------------------
 

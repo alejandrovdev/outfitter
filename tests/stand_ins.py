@@ -235,6 +235,7 @@ class DevTools:
         self.ping = False  # a ping sent before each reply
         self.fragment = False  # the reply split in continuation frames
         self.silent = False  # never reply
+        self.flood = None  # (count, size): that many fragments without a final one, then silence
         self.bad_accept = False
         self.fail = None  # "error" or "exception": answer with an error carrying page text
         self.ws_host = "127.0.0.1"
@@ -310,6 +311,11 @@ class DevTools:
                 page = stand_in.pages[index]
                 expression = message["params"]["expression"]
                 stand_in.expressions.append((index, expression))
+                if stand_in.flood:
+                    count, size = stand_in.flood
+                    for number in range(count):
+                        write_frame(self.wfile, 1 if number == 0 else 0, b"x" * size, fin=False)
+                    return
                 reply = {"id": message["id"]}
                 if stand_in.fail == "error":
                     reply["error"] = {"code": -32000, "message": "SECRET-PAGE-TEXT"}

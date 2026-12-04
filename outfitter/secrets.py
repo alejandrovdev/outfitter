@@ -39,15 +39,23 @@ def literal(text):
     return json.dumps(text)
 
 
+UNSAFE = frozenset('"\\$`\r\n\0')
+UNSAFE_MESSAGE = "this value cannot be written safely to a .env file; keep it in the Keychain only"
+
+
+def check_value(value):
+    """A value a shell and a dotenv loader read back the same inside double quotes."""
+    if any(char in UNSAFE for char in value):
+        raise SecretError(UNSAFE_MESSAGE)
+
+
 def quote(value):
-    """The value as a double-quoted .env value."""
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
-    escaped = escaped.replace("\r", "\\r").replace("\n", "\\n")
-    return f'"{escaped}"'
+    return f'"{value}"'
 
 
 def check_env(path, key):
     """Refuse a bad key or a symlinked target before anything is stored."""
+    path = os.path.abspath(path)
     if not KEY_PATTERN.match(key or ""):
         raise SecretError("--key must be a variable name: letters, digits and underscores, not starting with a digit")
     if os.path.islink(path):
@@ -72,9 +80,9 @@ def _not_ignored(path):
 
 def write_env(path, key, value, emit_error=print):
     """Write KEY="value" into the file: replace its line or append, keep everything else, mode 0600."""
+    path = os.path.abspath(path)
     check_env(path, key)
-    if "\0" in value:
-        raise SecretError("a value with a NUL character cannot go in a .env")
+    check_value(value)
     try:
         with open(path, "rb") as handle:
             text = handle.read().decode("utf-8", errors="surrogateescape")
@@ -106,7 +114,9 @@ def write_env(path, key, value, emit_error=print):
 def _store(service, account, value, env, key, emit, emit_error):
     try:
         if env is not None:
+            env = os.path.abspath(env)
             check_env(env, key)
+            check_value(value)
         keychain.store(service, account, value)
         emit(f"Stored {service}/{account} in the Keychain ({len(value)} characters).")
         if env is not None:
@@ -151,6 +161,7 @@ def capture(
     sleep=time.sleep,
 ):
     """Read the value of an element of a page of the dedicated browser into the Keychain."""
+    env = os.path.abspath(env) if env is not None else None
     record = browser.running_record(paths)
     if record is None:
         emit_error("the browser is not running: outfitter browser start")
@@ -190,6 +201,7 @@ def capture(
 
 def export(service, account, env, key, *, emit=print, emit_error=print):
     """Copy a Keychain item into a .env."""
+    env = os.path.abspath(env)
     try:
         check_env(env, key)
     except SecretError as error:

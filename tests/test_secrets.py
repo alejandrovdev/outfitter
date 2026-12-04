@@ -1,19 +1,34 @@
 import json
 import os
+import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
 
 from outfitter import cdp, keychain, paths, secrets
 from tests.stand_ins import DevTools
-from tests.test_installer import Scratch
+from tests.test_installer import ROOT, Scratch
 
 FAKE = "sk_test_FAKE123"
 NOT_INSTALLED = "outfitter is not installed: run outfitter install"
 NOT_RUNNING = "the browser is not running: outfitter browser start"
+
+
+def eventually(condition, seconds=3.0):
+    """Wait, bounded, for something another thread does a moment later."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and not condition():
+        time.sleep(0.02)
+    return condition()
+
+
+UNSAFE = {"double quote": '"', "backslash": "\\", "dollar": "$", "backtick": "`", "carriage return": "\r", "newline": "\n", "NUL": "\0"}
+UNSAFE_MESSAGE = "this value cannot be written safely to a .env file; keep it in the Keychain only"
+SAFE_VALUES = ["abcXYZ", "0123456789", "a-b_c.d+e/f=g:h@i%j", "two words here", " lead and trail ", "-_.+/=:@%"]
 
 
 class Secrets(Scratch):
@@ -105,19 +120,30 @@ class Client(Secrets):
         self.devtools.ping = True
         with self.connect() as connection:
             self.assertEqual(connection.evaluate('(function(s){})("#a")')["value"], "hello")
-        self.assertEqual(self.devtools.pongs, [b"are-you-there"])
+        self.assertTrue(eventually(lambda: self.devtools.pongs == [b"are-you-there"]), self.devtools.pongs)
 
     def test_a_message_split_in_continuation_frames_is_joined(self):
         self.devtools.add_page("https://one.example/", values={"#a": "x" * 300})
         self.devtools.fragment = True
         with self.connect() as connection:
             self.assertEqual(connection.evaluate('(function(s){})("#a")')["value"], "x" * 300)
-        self.assertEqual(self.devtools.pongs, [b"mid-message"])
+        self.assertTrue(eventually(lambda: self.devtools.pongs == [b"mid-message"]), self.devtools.pongs)
 
     def test_a_large_reply_uses_the_extended_lengths(self):
         self.devtools.add_page("https://one.example/", values={"#a": "y" * 70000})
         with self.connect() as connection:
             self.assertEqual(len(connection.evaluate('(function(s){})("#a")')["value"]), 70000)
+
+    def test_a_fragmented_message_is_capped_while_it_streams_not_after_it_ends(self):
+        self.devtools.add_page("https://one.example/", values={"#a": "v"})
+        self.devtools.flood = (10, 200)  # ten fragments without a final one
+        with mock.patch.object(cdp, "MAX_MESSAGE", 1000):
+            with self.connect(timeout=4) as connection:
+                started = time.monotonic()
+                with self.assertRaises(cdp.CdpError) as raised:
+                    connection.evaluate('(function(s){})("#a")')
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(str(raised.exception), "Runtime.evaluate on https://one.example/: the connection failed")
 
     def test_a_bad_accept_key_is_refused(self):
         self.devtools.add_page("https://one.example/")
@@ -170,6 +196,43 @@ class Client(Secrets):
         self.addCleanup(self.devtools.stop)
 
 
+class ListPages(Secrets):
+    def test_the_proxy_environment_is_not_used_for_the_local_endpoint(self):
+        self.devtools.add_page("https://one.example/")
+        dead = "http://127.0.0.1:1"
+        env = {"http_proxy": dead, "HTTP_PROXY": dead, "all_proxy": dead, "ALL_PROXY": dead}
+        with mock.patch.dict(os.environ, env):
+            os.environ.pop("no_proxy", None)
+            os.environ.pop("NO_PROXY", None)
+            self.assertEqual(len(cdp.list_pages(self.devtools.port)), 1)
+
+    def test_a_slow_answer_is_cut_by_one_total_deadline(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+
+        def drip():
+            connection, _ = listener.accept()
+            with connection:
+                connection.recv(4096)
+                connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+                for _ in range(30):
+                    try:
+                        connection.sendall(b"[")
+                    except OSError:
+                        return
+                    time.sleep(0.1)
+
+        thread = threading.Thread(target=drip, daemon=True)
+        thread.start()
+        started = time.monotonic()
+        with self.assertRaises(cdp.CdpError):
+            cdp.list_pages(listener.getsockname()[1], timeout=0.5)
+        self.assertLess(time.monotonic() - started, 1.5)
+        thread.join(5)
+
+
 class EnvWriter(Secrets):
     def envfile(self, name=".env"):
         return self.work / name
@@ -184,9 +247,26 @@ class EnvWriter(Secrets):
         self.assertEqual(self.envfile().read_text(), f'API_KEY="{FAKE}"\n')
         self.assertEqual(stat.S_IMODE(self.envfile().stat().st_mode), 0o600)
 
-    def test_backslash_quote_dollar_and_newlines_are_escaped(self):
-        self.write(value='a\\b"c$d\ne\rf')
-        self.assertEqual(self.envfile().read_text(), 'API_KEY="a\\\\b\\"c\\$d\\ne\\rf"\n')
+    def test_every_allowed_value_reads_back_the_same_through_a_shell(self):
+        for value in SAFE_VALUES:
+            with self.subTest(value=value):
+                self.write(value=value)
+                done = subprocess.run(
+                    ["sh", "-c", '. "$1"; printf %s "$API_KEY"', "sh", str(self.envfile())],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(done.stdout, value)
+
+    def test_a_value_with_a_shell_special_character_is_refused_and_changes_nothing(self):
+        self.envfile().write_text("A=1\n")
+        for name, char in UNSAFE.items():
+            with self.subTest(char=name):
+                with self.assertRaises(secrets.SecretError) as raised:
+                    self.write(value=f"a{char}echo PWNED{char}b")
+                self.assertEqual(str(raised.exception), UNSAFE_MESSAGE)
+                self.assertEqual(self.envfile().read_text(), "A=1\n")
 
     def test_it_replaces_the_line_also_with_export_and_keeps_everything_else(self):
         self.envfile().write_text('# comment\nA=1\nexport API_KEY=old\n\nB="two words"\nAPI_KEY_OTHER=x\n')
@@ -207,8 +287,6 @@ class EnvWriter(Secrets):
         for key in ("1BAD", "A-B", "", "A B", "A\nB"):
             with self.subTest(key=key), self.assertRaises(secrets.SecretError):
                 self.write(key=key)
-        with self.assertRaises(secrets.SecretError):
-            self.write(value="a\0b")
         target = self.work / "elsewhere"
         target.write_text("keep\n")
         self.envfile().symlink_to(target)
@@ -232,6 +310,20 @@ class EnvWriter(Secrets):
         self.git("init", "-q")
         (self.work / ".gitignore").write_text(".env\n")
         self.assertEqual(self.write(), [])
+
+
+class Names(Secrets):
+    def test_a_service_or_account_with_a_space_or_other_odd_character_is_refused(self):
+        for bad in ("a b", "a;b", 'a"b', "a\nb", "", "a'b", "a$b"):
+            for service, account in ((bad, "acct"), ("svc", bad)):
+                with self.subTest(service=service, account=account):
+                    with self.assertRaises(keychain.KeychainError):
+                        keychain.store(service, account, FAKE)
+        self.assertEqual(self.keychain.calls(), [])
+
+    def test_ordinary_names_are_accepted(self):
+        keychain.store("com.example:svc_1@host", "me-1", FAKE)
+        self.assertEqual(self.keychain.items(), {"com.example:svc_1@host/me-1": FAKE})
 
 
 class Commands(Secrets):
@@ -307,6 +399,15 @@ class Set(Secrets):
         self.assertEqual((code, out), (1, []))
         self.assertNotIn('a"b', err[0])
         self.assertEqual(self.keychain.items(), {})
+
+    def test_an_unsafe_value_with_env_stores_nothing_anywhere(self):
+        env = self.work / ".env"
+        for char in ("`", "$"):
+            with self.subTest(char=char):
+                code, out, err = self.run_set(f"a{char}b", f"a{char}b", env=str(env), key="K")
+                self.assertEqual((code, out, err), (1, [], [UNSAFE_MESSAGE]))
+                self.assertEqual((self.keychain.items(), self.keychain.calls()), ({}, []))
+                self.assertFalse(env.exists())
 
     def test_with_env_it_also_writes_the_file(self):
         env = self.work / ".env"
@@ -427,6 +528,32 @@ class Capture(Secrets):
         self.assertEqual(env.read_text(), f'API_KEY="{FAKE}"\n')
         self.assertEqual(stat.S_IMODE(env.stat().st_mode), 0o600)
         self.assert_secret_only_in(env)
+
+
+class Relative(Secrets):
+    def test_a_relative_env_path_is_resolved_from_the_current_folder(self):
+        from outfitter.cli import BOOT
+
+        self.install()
+        keychain.store("svc", "acct", FAKE)
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", BOOT, str(ROOT), "secret", "export", "--service", "svc", "--account", "acct", "--env", ".env", "--key", "API_KEY"],
+            cwd=self.work,
+            capture_output=True,
+            text=True,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.work / ".env").read_text(), f'API_KEY="{FAKE}"\n')
+        self.assertEqual(stat.S_IMODE((self.work / ".env").stat().st_mode), 0o600)
+
+    def test_the_writer_itself_accepts_a_relative_path(self):
+        old = os.getcwd()
+        os.chdir(self.work)
+        self.addCleanup(os.chdir, old)
+        secrets.write_env("rel.env", "K", "v", lambda text: None)
+        self.assertEqual((self.work / "rel.env").read_text(), 'K="v"\n')
 
 
 class Export(Secrets):
