@@ -6,6 +6,9 @@ OUTFITTER_ASSETS_DIR  the folder holding the skill to install (default: the pack
 OUTFITTER_CLAUDE      the claude executable (default: `claude` on PATH)
 OUTFITTER_CDP_PORT    the port of the dedicated browser's DevTools endpoint (default 9333)
 OUTFITTER_CHROME      the Chrome executable the dedicated browser launches (default: the one in /Applications)
+OUTFITTER_SECURITY    the macOS `security` executable (default /usr/bin/security)
+OUTFITTER_OSASCRIPT   the `osascript` executable (default /usr/bin/osascript)
+OUTFITTER_TELEGRAM_API  the Telegram Bot API base URL (default https://api.telegram.org; for tests)
 OUTFITTER_BROWSER_TIMEOUT  seconds to wait for the browser to start or stop (default 15)
 
 `~` resolves from HOME.
@@ -21,6 +24,9 @@ DEFAULT_CDP_PORT = 9333
 SKILL_NAME = "outfitter"
 DEFAULT_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 DEFAULT_BROWSER_TIMEOUT = 15.0
+DEFAULT_SECURITY = "/usr/bin/security"
+DEFAULT_OSASCRIPT = "/usr/bin/osascript"
+DEFAULT_TELEGRAM_API = "https://api.telegram.org"
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,10 @@ class Paths:
         return os.path.join(self.home, "browser.json")
 
     @property
+    def notify_file(self):
+        return os.path.join(self.home, "notify.json")
+
+    @property
     def logs(self):
         return os.path.join(self.home, "logs")
 
@@ -84,6 +94,21 @@ def cdp_port():
 def chrome_command():
     """The Chrome executable of the dedicated browser."""
     return os.path.expanduser(os.environ.get("OUTFITTER_CHROME") or DEFAULT_CHROME)
+
+
+def security_command():
+    """The `security` executable (the macOS Keychain tool)."""
+    return os.environ.get("OUTFITTER_SECURITY") or DEFAULT_SECURITY
+
+
+def osascript_command():
+    """The `osascript` executable."""
+    return os.environ.get("OUTFITTER_OSASCRIPT") or DEFAULT_OSASCRIPT
+
+
+def telegram_api():
+    """The Telegram Bot API base URL, without a trailing slash."""
+    return (os.environ.get("OUTFITTER_TELEGRAM_API") or DEFAULT_TELEGRAM_API).rstrip("/")
 
 
 def browser_timeout():

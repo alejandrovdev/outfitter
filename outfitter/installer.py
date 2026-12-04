@@ -13,7 +13,7 @@ import os
 import shutil
 import tempfile
 
-from . import __version__
+from . import __version__, keychain
 from .paths import Paths
 
 KEEP_BACKUPS = 5
@@ -300,6 +300,11 @@ def _proceed(plan, emit, confirm, dry_run, preserved_word):
 LEFTOVERS = "it holds files outfitter did not create"
 
 
+def NOTIFY_ITEMS(paths):
+    """The phone notification settings (the bot token is in the Keychain, removed on purge)."""
+    return (paths.notify_file,)
+
+
 def BROWSER_ITEMS(paths):
     """The dedicated browser's profile, record and logs: outfitter's own items."""
     return (paths.profile, paths.browser_record, paths.logs)
@@ -313,7 +318,7 @@ def _remove_item(path):
 
 
 def _leftovers(paths):
-    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths))}
+    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths))}
     try:
         return sorted(n for n in os.listdir(paths.home) if n not in own)
     except OSError:
@@ -322,8 +327,10 @@ def _leftovers(paths):
 
 def _purge_home(paths, emit):
     """Delete outfitter's own items, then the folder if nothing else is in it. True if kept."""
-    for item in (paths.backups, *BROWSER_ITEMS(paths)):
+    for item in (paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths)):
         _remove_item(item)
+    if keychain.delete(keychain.SERVICE, keychain.BOT_TOKEN_ACCOUNT):
+        emit(f"removed  Keychain item {keychain.SERVICE}/{keychain.BOT_TOKEN_ACCOUNT}")
     for item in (paths.state, paths.marker):
         if os.path.lexists(item):
             os.remove(item)
