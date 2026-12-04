@@ -16,7 +16,7 @@ import shutil
 import subprocess
 
 from . import paths as paths_module
-from .installer import InstallerError, check_locations, read_state, write_atomic
+from .installer import InstallerError, check_locations, git_environment, read_state, write_atomic
 from .paths import Paths
 
 PLAYWRIGHT_MCP = "@playwright/mcp@0.0.86"
@@ -51,8 +51,11 @@ def _run(command, cwd):
 
 
 def _git(root, *args):
+    """Run git for the folder `root` only: the environment must not point it elsewhere."""
     try:
-        return _run(["git", "-C", root, *args], root)
+        return subprocess.run(
+            ["git", "-C", root, *args], cwd=root, capture_output=True, text=True, check=False, env=git_environment()
+        )
     except OSError:
         return None
 

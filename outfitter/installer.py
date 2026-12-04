@@ -300,6 +300,14 @@ def _proceed(plan, emit, confirm, dry_run, preserved_word):
 LEFTOVERS = "it holds files outfitter did not create"
 
 
+GIT_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX")
+
+
+def git_environment():
+    """The environment for a git call about one folder: nothing in it may point git elsewhere."""
+    return {k: v for k, v in os.environ.items() if k not in GIT_VARIABLES}
+
+
 def _quoted(text):
     return "'" + text.replace("'", "'\\''") + "'"
 
@@ -322,7 +330,7 @@ def _remove_item(path):
 
 
 def _leftovers(paths):
-    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths))}
+    own = {os.path.basename(p) for p in (paths.marker, paths.state, paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces)}
     try:
         return sorted(n for n in os.listdir(paths.home) if n not in own)
     except OSError:

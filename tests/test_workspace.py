@@ -523,6 +523,61 @@ class Scope(Workspace):
         self.assertEqual(self.deny(), ["Read(./**/*.pem)"])
 
 
+class Environment(Workspace):
+    def test_a_git_dir_in_the_environment_does_not_move_the_project(self):
+        self.install_global()
+        other = self.tmp / "other"
+        other.mkdir()
+        self.git_init(other)
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_PREFIX"):
+            self.env[name] = str(other / ".git")
+        result = self.ws()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(json.loads(self.ledger.read_text())["workspaces"]), [self.root])
+        self.assertTrue(self.settings.exists())
+        self.assertFalse((other / ".claude").exists())
+        found = {c["check"]: c for c in json.loads(self.run_cli("doctor", "--scope", "workspace", "--cwd", self.root, "--json").stdout)}
+        self.assertEqual(found["project"]["status"], "ok")
+        self.assertEqual(found["project"]["detail"], self.root)
+
+
+class Layouts(Workspace):
+    def git(self, folder, *args):
+        base = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run([*base, *args], check=True, capture_output=True)
+
+    def committed(self, name):
+        folder = self.tmp / name
+        folder.mkdir()
+        self.git_init(folder)
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "first")
+        return folder
+
+    def test_a_worktree_of_a_bare_repository_is_its_own_project(self):
+        self.install_global()
+        source = self.committed("source")
+        bare = self.tmp / "bare.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(source), str(bare)], check=True)
+        folder = self.tmp / "wt"
+        self.git(bare, "worktree", "add", "-q", str(folder), "-b", "side")
+        folder = os.path.realpath(folder)
+        result = self.ws(cwd=folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({c["cwd"] for c in self.calls()}, {folder})
+        self.assertEqual(list(json.loads(self.ledger.read_text())["workspaces"]), [folder])
+
+    def test_a_submodule_is_its_own_project(self):
+        self.install_global()
+        sub = self.committed("sub")
+        top = self.committed("top")
+        self.git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "inner")
+        inner = os.path.realpath(top / "inner")
+        result = self.ws(cwd=inner)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({c["cwd"] for c in self.calls()}, {inner})
+        self.assertEqual(list(json.loads(self.ledger.read_text())["workspaces"]), [inner])
+
+
 class Purge(Workspace):
     def test_purge_refuses_while_projects_are_equipped(self):
         self.install_global()
@@ -545,6 +600,30 @@ class Purge(Workspace):
         result = self.run_cli("uninstall", "--purge", "--yes")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.state_dir.exists())
+
+    def test_the_dry_run_predicts_the_purge_with_an_empty_ledger(self):
+        self.install_global()
+        self.assertEqual(self.ws().returncode, 0)
+        self.assertEqual(self.ws("uninstall").returncode, 0)
+        dry = self.run_cli("uninstall", "--purge", "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertIn(f"would remove  {self.state_dir}", dry.stdout.splitlines())
+        self.assertNotIn("would keep", dry.stdout)
+        real = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(real.returncode, dry.returncode)
+        self.assertIn(f"removed  {self.state_dir}", real.stdout.splitlines())
+        self.assertFalse(self.state_dir.exists())
+
+    def test_a_symlinked_browser_output_is_unlinked_and_its_target_survives(self):
+        self.install_global()
+        target = self.tmp / "elsewhere"
+        target.mkdir()
+        (target / "keep.png").write_bytes(b"x")
+        os.symlink(target, self.state_dir / "browser-output")
+        result = self.run_cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.state_dir.exists())
+        self.assertEqual((target / "keep.png").read_bytes(), b"x")
 
     def test_purge_removes_the_browser_output_folder(self):
         self.install_global()
