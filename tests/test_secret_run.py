@@ -252,6 +252,8 @@ class SecretRun(Scratch):
         except subprocess.TimeoutExpired:
             self.fail("outfitter hangs after its reader closed")
         self.assertNotEqual(code, 0)
+        # The command's own report of its broken pipe passes through; outfitter adds none of its own.
+        self.assertEqual(process.stderr.read().count(b"Exception ignored"), 1)
 
     def test_a_signal_sent_to_outfitter_alone_reaches_the_child(self):
         pidfile = self.work / "child.pid"

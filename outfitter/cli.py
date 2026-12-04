@@ -456,6 +456,24 @@ def run_installer(args):
 
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    finally:
+        _quiet_closed_stdout()
+
+
+def _quiet_closed_stdout():
+    """When the reader of outfitter's output closed early, point stdout at /dev/null so the
+    interpreter's final flush does not print a report of the broken pipe."""
+    try:
+        sys.stdout.flush()
+    except BrokenPipeError:
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+
+
+def _main(argv=None):
     commands = parser()
     try:
         args = commands.parse_args(argv)
