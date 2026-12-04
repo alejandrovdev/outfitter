@@ -38,11 +38,15 @@ class Scratch(unittest.TestCase):
         self.state_dir = self.home / ".outfitter"
         self.skills = self.home / ".claude" / "skills"
         self.skill = self.skills / "outfitter"
+        from tests.stand_ins import Keychain
+
+        self.keychain = Keychain(self.tmp / "security-stand-in")
         self.env = {
             "PATH": os.environ.get("PATH", ""),
             "HOME": str(self.home),
             "OUTFITTER_HOME": str(self.state_dir),
             "OUTFITTER_SKILLS_DIR": str(self.skills),
+            "OUTFITTER_SECURITY": str(self.keychain.executable),
         }
 
     def run_cli(self, *args, stdin=subprocess.DEVNULL, env=None):

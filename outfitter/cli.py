@@ -6,10 +6,11 @@ calls.
 """
 
 import argparse
+import getpass
 import os
 import sys
 
-from . import __version__, browser, installer, paths, workspace
+from . import __version__, browser, installer, notify, paths, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -76,7 +77,84 @@ def parser():
         help="Say whether the dedicated browser runs.",
         description="Say whether the dedicated browser runs, its endpoint, profile, owner and start time.",
     )
+
+    phone = commands.add_parser(
+        "notify",
+        help="Reach your phone: a Telegram bot, with a notice on this Mac as fallback.",
+        description="Send a message to your phone through your own Telegram bot and wait for your "
+        "answer. When Telegram is not set up or fails, a notification is shown on this Mac instead.",
+    )
+    steps = phone.add_subparsers(dest="action", metavar="<action>")
+    steps.add_parser(
+        "setup",
+        help="Connect your Telegram bot (typed token, stored in the Keychain).",
+        description="Connect your own Telegram bot: you type its token (never an argument), outfitter "
+        "stores it in the macOS Keychain and learns your chat from the first message you send the bot.",
+    )
+    push = steps.add_parser(
+        "send",
+        help="Send a message with Done and Cancel buttons.",
+        description="Send a message to your phone with a Done and a Cancel button, plus up to three link "
+        "buttons. Without Telegram it is shown as a notification on this Mac.",
+    )
+    push.add_argument("text", help="the message")
+    push.add_argument(
+        "--link",
+        action="append",
+        default=[],
+        metavar="LABEL=URL",
+        help="add a link button (up to three; repeat the option)",
+    )
+    pull = steps.add_parser(
+        "wait",
+        help="Wait for your answer (a button or a text message).",
+        description="Wait for your answer to the last message: prints done or cancel for a button, or the "
+        "text you wrote. Exit 0 on an answer, 1 on timeout.",
+    )
+    pull.add_argument("--timeout", type=float, default=notify.DEFAULT_WAIT, metavar="SECONDS", help="seconds to wait (default: 600)")
+    steps.add_parser(
+        "status",
+        help="Say whether Telegram is set up.",
+        description="Say whether Telegram is set up, which chat it reaches and the fallback in use. "
+        "The token is never shown.",
+    )
     return root
+
+
+BOT_FATHER = (
+    "To create a bot, open Telegram, talk to @BotFather, send /newbot and follow its questions. "
+    "That is your step: BotFather answers with a token. Paste it here; it is not shown."
+)
+
+
+def run_notify(args):
+    where = paths.from_environment()
+    options = dict(emit=print, emit_error=lambda text: print(text, file=sys.stderr))
+    try:
+        if not notify.require_install(where, options["emit_error"]):
+            return 1
+        if args.action == "setup":
+            if not sys.stdin.isatty():
+                print(
+                    "outfitter: notify setup needs a terminal: the bot token is typed, never passed as an argument",
+                    file=sys.stderr,
+                )
+                return 2
+            print(BOT_FATHER)
+            return notify.setup(where, getpass.getpass("Bot token: "), **options)
+        if args.action == "send":
+            try:
+                links = [notify.parse_link(text) for text in args.link]
+            except ValueError as error:
+                print(f"outfitter: error: {error}", file=sys.stderr)
+                return 2
+            return notify.send(where, args.text, links, **options)
+        if args.action == "wait":
+            return notify.wait(where, args.timeout, **options)
+        return notify.status(where, **options)
+    except installer.InstallerError as error:
+        print(f"outfitter: {error}", file=sys.stderr)
+        return 1
 
 
 def run_browser(args):
@@ -136,8 +214,12 @@ def main(argv=None):
             commands.error("name a command")
         if args.command == "browser" and args.action is None:
             commands.error("name an action: start, stop or status")
+        if args.command == "notify" and args.action is None:
+            commands.error("name an action: setup, send, wait or status")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
     if args.command == "browser":
         return run_browser(args)
+    if args.command == "notify":
+        return run_notify(args)
     return run_installer(args)
