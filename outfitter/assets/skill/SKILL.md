@@ -5,31 +5,87 @@ description: Use when equipping a project for an agent: studying what a project 
 
 # outfitter
 
-Equip a project so an agent can do the work almost on its own.
+Equip a project so an agent can do the work almost on its own. Follow the steps in order.
 
-## Flow
+## 1. Check the project first
 
-1. Study the project: what it is trying to do, what it needs, what it will cost.
-2. For each need, find the candidate services and compare them in a table: costs, features,
-   limits, alternatives, and what an agent can automate for each.
-3. Wait for the person's decision on the stack. Do not use any tool before it.
-4. Find what lets an agent do the work, in this order of preference:
-   MCP servers, skills, CLIs and APIs first; the browser only when none covers the step; the
-   computer only when there is no web path.
-5. Before each step that needs the browser or the computer, ask whether the person or the
-   agent does it, and say which surface the agent will use (browser, computer or both).
-6. Act, then report what changed.
+Run `outfitter doctor --scope workspace --json` in the project, before anything else. Do not
+decide yourself whether the project is equipped or the install is stale: the report says so.
+When it says the project is not equipped or the install is stale, run the fix command it
+prints (that is how the project install and `outfitter sync` happen), and tell the person
+once, in one line. For any other failed check, show it to the person and ask before running
+the command the report prints: some fixes delete files or install software.
 
-## Always hand over to the person
+## 2. Study the project, then wait
 
-- Account sign-ups, logins and two-factor codes.
-- CAPTCHAs and identity checks: never try to evade them.
-- Accepting terms or contracts.
-- Payments and purchases.
-- Sensitive data: keys and passwords never go through the conversation.
+- Work out what the project is trying to do and what it needs.
+- For each need, find the candidate services: costs, features, limits, alternatives, and
+  what an agent can automate for each (MCP, CLI, API).
+- Use primary sources. Read documentation as `llms.txt` or `.md` pages first.
+- Where the harness has subagents, delegate this study to one and keep only the resulting
+  comparison table in the conversation.
+- Show the table, then stop and wait for the person's decision on the stack. Use no tool
+  before it.
 
-## Rules
+## 3. Find the tools, in this order
 
-- What lives inside an account (projects, keys, products) is the agent's work, through MCP,
-  CLI or API first.
-- Say what you are about to do before doing it, and stop when a step is not yours.
+MCP servers, skills, CLIs and APIs first; the browser only when none covers the step; the
+computer (Claude Code's built-in computer use) only when there is no web path.
+
+What lives inside an account (projects, keys, service accounts, products) is the agent's
+work, through MCP, CLI or API first.
+
+## 4. Ask before each browser or computer step
+
+Before each step that needs the browser or the computer, ask whether the person does it or
+you do, and say which surface you would use: browser, computer or both. Never act on it
+without the answer.
+
+## 5. The browser
+
+- Use only the dedicated profile: `outfitter browser start --owner <the project>`. Its tools
+  carry the prefix `mcp__outfitter-browser__`.
+- Other Playwright servers the person may have hold no session. Do not use them for these
+  steps.
+- Never pass `filename` to its screenshot or snapshot tools: it writes into the project.
+- Never click a page's "reveal" through the browser tools: a revealed key would enter the
+  conversation. Use the key commands in step 7.
+- When the browser steps are done, free it: `outfitter browser stop --owner <the project>`.
+
+## 6. What is the person's
+
+Hand these over, never do them: account sign-ups, logins, two-factor codes, CAPTCHAs and
+identity checks (never try to evade them), accepting terms or contracts, payments, sensitive
+data.
+
+Hand over with `outfitter notify send "<what and where>" --link <label>=<url>`, then wait
+with `outfitter notify wait` run as a background command, since a login can outlast a
+foreground call's time limit. Continue on `done`; stop on `cancel`.
+
+### Actions that always stop
+
+Ask explicitly each time and never proceed without a yes:
+
+- payments and purchases
+- messages to third parties
+- deleting data
+- credential changes
+- granting authorizations (OAuth consents, permission or role changes)
+- publishing (making a repository, an app or a page public)
+
+## 7. Keys never go through the conversation
+
+In this order:
+
+1. The service's own CLI, when it writes the key itself.
+2. `outfitter secret capture` for a value shown on a page.
+3. `outfitter secret download` for a key file; save it outside the repository.
+4. `outfitter secret set` when the person types the value.
+
+To give a command its keys, use `outfitter secret run` first. Use `outfitter secret export`
+to a `.env` only when a tool must read a file.
+
+## 8. Report
+
+At the end, say what changed: what was installed, created or configured, and what is still
+the person's.
