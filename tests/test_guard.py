@@ -34,7 +34,7 @@ class TextMode(unittest.TestCase):
 
     def write(self, content):
         path = self.dir / "input.txt"
-        path.write_text(content)
+        path.write_bytes(content.encode("utf-8"))
         return str(path)
 
     def test_match_reports_location_only(self):
@@ -159,6 +159,59 @@ class GitModes(unittest.TestCase):
         head = self.commit("add", **{"forbidden-word.txt": "clean\n"})
         # The path itself is not an added line; only content is checked.
         self.assertEqual(run_guard("diff", base, head, cwd=self.repo).returncode, 0)
+
+    def diff_findings(self, content, name="f"):
+        if not hasattr(self, "base"):
+            self.base = self.commit("initial", **{name: "start\n"})
+        base = self.base
+        self.branches = getattr(self, "branches", 0) + 1
+        git(self.repo, "checkout", "-q", "-B", f"topic{self.branches}", base)
+        path = Path(self.repo) / name
+        path.write_bytes(content.encode("utf-8"))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "change")
+        head = git(self.repo, "rev-parse", "HEAD")
+        return run_guard("diff", base, head, cwd=self.repo)
+
+    def test_diff_finds_patterns_after_other_line_separators(self):
+        for sep in ("\x0c", "\r", "\u2028", "\x85", "\x1c"):
+            with self.subTest(sep=repr(sep)):
+                result = self.diff_findings(f"start\nx{sep}forbidden-word\nz\n")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(result.stdout.splitlines()[0], "f:2")
+
+    def test_forged_diff_header_inside_an_added_line_hides_nothing(self):
+        result = self.diff_findings(
+            "start\nx\u2028diff --git a/q b/q\nforbidden-word\n"
+        )
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stdout.splitlines()[0], "f:3")
+
+    def test_diff_file_name_with_a_space_has_no_tab(self):
+        result = self.diff_findings("start\nforbidden-word\n", name="x y.txt")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[0], "x y.txt:2")
+
+    def test_commit_message_with_unicode_separator_keeps_line_numbers(self):
+        base = self.commit("initial", a="one\n")
+        bad = self.commit("subject\n\nbody\u2028more\nforbidden-word", a="two\n")
+        head = git(self.repo, "rev-parse", "HEAD")
+        result = run_guard("commits", base, head, cwd=self.repo)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[0], f"commit {bad[:7]}:4")
+
+
+class TextSeparators(TextMode):
+    def test_text_with_unicode_separator_keeps_line_numbers(self):
+        result = run_guard(
+            "text", "--name", "t", self.write("a\u2028b\nforbidden-word\n")
+        )
+        self.assertEqual(result.stdout.splitlines()[0], "t:2")
+
+    def test_text_finds_pattern_after_carriage_return(self):
+        result = run_guard("text", "--name", "t", self.write("x\rforbidden-word\n"))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.splitlines()[0], "t:1")
 
 
 if __name__ == "__main__":

@@ -21,27 +21,40 @@ jobs:
         run: |
           printf '%s' "$TITLE" > "$RUNNER_TEMP/title.txt"
           printf '%s' "$BODY" > "$RUNNER_TEMP/body.txt"
+      - name: Pick the guard script
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Use the script as it is on the base branch, so a pull request cannot weaken
+          # the guard that checks it. The pull request's own copy is the fallback for
+          # the first pull request, which adds the script.
+          if git show "$BASE_SHA:scripts/guard.py" > "$RUNNER_TEMP/guard.py" 2>/dev/null; then
+            echo "guard script: base branch"
+          else
+            cp scripts/guard.py "$RUNNER_TEMP/guard.py"
+            echo "guard script: pull request (none on the base branch yet)"
+          fi
       - name: Title
         if: always()
         env:
           GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
-        run: python3 scripts/guard.py text --name title "$RUNNER_TEMP/title.txt"
+        run: python3 "$RUNNER_TEMP/guard.py" text --name title "$RUNNER_TEMP/title.txt"
       - name: Body
         if: always()
         env:
           GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
-        run: python3 scripts/guard.py text --name body "$RUNNER_TEMP/body.txt"
+        run: python3 "$RUNNER_TEMP/guard.py" text --name body "$RUNNER_TEMP/body.txt"
       - name: Commit messages
         if: always()
         env:
           GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/guard.py commits "$BASE_SHA" "$HEAD_SHA"
+        run: python3 "$RUNNER_TEMP/guard.py" commits "$BASE_SHA" "$HEAD_SHA"
       - name: Added lines
         if: always()
         env:
           GUARD_PATTERNS: ${{ secrets.GUARD_PATTERNS }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/guard.py diff "$BASE_SHA" "$HEAD_SHA"
+        run: python3 "$RUNNER_TEMP/guard.py" diff "$BASE_SHA" "$HEAD_SHA"

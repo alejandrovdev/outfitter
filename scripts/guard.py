@@ -7,6 +7,12 @@ per line (case-insensitive; blank lines and lines starting with '#' are ignored)
 script reports only locations: never a pattern, its number among the findings, or the
 matched text. Exit 0: nothing matched. Exit 1: something matched. Exit 2: usage or
 configuration error, or an unexpected failure (only its class name is printed).
+
+Lines are split on "\\n" only, never on the other separators Python's str.splitlines
+knows, so a form feed, a carriage return or U+2028 cannot hide text or shift line numbers.
+
+Known limit: a binary file, or a text with a NUL byte, is never scanned, because git shows
+only a marker for it in a diff.
 """
 
 import argparse
@@ -21,7 +27,7 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 def load_patterns():
     lines = [
         line.strip()
-        for line in os.environ.get("GUARD_PATTERNS", "").splitlines()
+        for line in os.environ.get("GUARD_PATTERNS", "").split("\n")
     ]
     active = [line for line in lines if line and not line.startswith("#")]
     if not active:
@@ -40,6 +46,10 @@ def fail(message):
     raise SystemExit(2)
 
 
+def lines_of(text):
+    return text.split("\n")
+
+
 def matches(patterns, line):
     return any(pattern.search(line) for pattern in patterns)
 
@@ -55,7 +65,7 @@ def git(*args):
 def check_text(patterns, label, text):
     return [
         f"{label}:{number}"
-        for number, line in enumerate(text.splitlines(), start=1)
+        for number, line in enumerate(lines_of(text), start=1)
         if matches(patterns, line)
     ]
 
@@ -65,7 +75,7 @@ def check_commits(patterns, base, head):
     shas = git("log", "--format=%H", f"{base}..{head}").split()
     for sha in shas:
         message = git("show", "-s", "--format=%B", sha)
-        for number, line in enumerate(message.splitlines(), start=1):
+        for number, line in enumerate(lines_of(message), start=1):
             if matches(patterns, line):
                 findings.append(f"commit {sha[:7]}:{number}")
     return findings
@@ -74,18 +84,18 @@ def check_commits(patterns, base, head):
 def check_diff(patterns, base, head):
     findings = []
     output = git(
-        "diff", "--unified=0", "--no-color", "--no-ext-diff",
+        "diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv",
         "--src-prefix=a/", "--dst-prefix=b/", f"{base}...{head}",
     )
     path = None
     number = 0
     in_hunk = False
-    for line in output.splitlines():
+    for line in lines_of(output):
         if line.startswith("diff --git "):
             in_hunk = False
             path = None
         elif not in_hunk and line.startswith("+++ "):
-            target = line[4:]
+            target = line[4:].rstrip("\t")
             path = None if target == "/dev/null" else target.removeprefix("b/")
         elif line.startswith("@@"):
             found = HUNK.match(line)
@@ -115,7 +125,7 @@ def main(argv):
     args = parse(argv)
     patterns = load_patterns()
     if args.mode == "text":
-        with open(args.file, encoding="utf-8", errors="replace") as handle:
+        with open(args.file, encoding="utf-8", errors="replace", newline="") as handle:
             findings = check_text(patterns, args.name, handle.read())
     elif args.mode == "commits":
         findings = check_commits(patterns, args.base, args.head)
