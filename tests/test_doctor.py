@@ -303,7 +303,7 @@ class Information(Doctor):
                     "pw": {"command": "npx", "args": ["@playwright/mcp@latest"], "env": {"API_KEY": "LEAK-ONE"}},
                     "uvthing": {"command": "uvx", "args": ["thing"]},
                 },
-                "projects": {"/somewhere": {"mcpServers": {"browser2": {"command": "playwright-mcp"}, "outfitter-browser": mcp_json()}}},
+                "projects": {"/somewhere": {"mcpServers": {"browser2": {"command": "playwright-mcp"}, "outfitter-browser": mcp_json(self.state_dir)}}},
                 "oauthAccount": {"emailAddress": "LEAK-TWO"},
             }
         )
@@ -334,10 +334,10 @@ class Workspace(Doctor):
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
         self.root = os.path.realpath(self.project)
 
-    def equip(self, *, mcp=True, rules=RULES, exclude=True, port=None):
+    def equip(self, *, mcp=True, rules=RULES[:2], exclude=True, port=None):
         """A project as `outfitter install --scope workspace` leaves it, written by hand."""
         entry = {"rules": list(rules), "exclude": exclude}
-        config = mcp_json(port or self.port)
+        config = mcp_json(self.state_dir, port or self.port)
         if mcp:
             entry["mcp"] = workspace.config_hash(config)
         (self.state_dir / "workspaces.json").write_text(json.dumps({"workspaces": {self.root: entry}}))
@@ -410,13 +410,13 @@ class Workspace(Doctor):
     def test_the_mcp_server_of_another_project_does_not_count(self):
         self.install()
         self.equip()
-        self.claude_config({"projects": {"/elsewhere": {"mcpServers": {"outfitter-browser": mcp_json(self.port)}}}})
+        self.claude_config({"projects": {"/elsewhere": {"mcpServers": {"outfitter-browser": mcp_json(self.state_dir, self.port)}}}})
         self.only_ws_failure("mcp")
 
     def test_a_changed_mcp_server_fails(self):
         self.install()
         self.equip(port=self.port + 1)
-        config = mcp_json(self.port)
+        config = mcp_json(self.state_dir, self.port)
         config["env"] = {"SECRET_VALUE": "LEAK-THREE"}
         self.claude_config({"projects": {self.root: {"mcpServers": {"outfitter-browser": config}}}})
         result = self.doctor("--scope", "workspace", "--cwd", str(self.project))
