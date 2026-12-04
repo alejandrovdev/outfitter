@@ -252,9 +252,11 @@ class Registration(Hooked):
             self.data(),
             {
                 "permissions": {"deny": RULES, "ask": ASKS},
-                "hooks": {"SessionStart": [self.wanted]},
+                "hooks": self.data()["hooks"],
             },
         )
+        self.assertEqual(self.data()["hooks"]["SessionStart"], [self.wanted])
+        self.assertEqual(sorted(self.data()["hooks"]), ["Notification", "PreToolUse", "SessionEnd", "SessionStart"])
         entry = self.entry()
         self.assertEqual(entry["hook"], self.hook_line)
         self.assertEqual(entry["asks"], ASKS)
@@ -262,6 +264,7 @@ class Registration(Hooked):
 
     def test_the_command_falls_back_to_the_running_installation(self):
         del self.env["OUTFITTER_COMMAND"]
+        self.env["PATH"] = "/usr/bin:/bin"  # a Mac with outfitter installed has one on its PATH
         self.install_global()
         self.assertEqual(self.ws().returncode, 0)
         command = self.data()["hooks"]["SessionStart"][0]["hooks"][0]["command"]

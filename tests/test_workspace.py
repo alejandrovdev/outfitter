@@ -326,7 +326,7 @@ class Ledger(Workspace):
         self.git_init()
         self.ws()
         entry = self.entry()
-        self.assertEqual(set(entry), {"mcp", "rules", "exclude", "asks", "hook"})
+        self.assertEqual(set(entry), {"mcp", "rules", "exclude", "asks", "hook", "hooks"})
         self.assertRegex(entry["mcp"], r"^[0-9a-f]{64}$")
         self.assertEqual(entry["rules"], sorted(RULES))
         self.assertIs(entry["exclude"], True)

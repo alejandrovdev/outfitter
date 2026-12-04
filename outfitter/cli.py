@@ -72,12 +72,17 @@ def parser():
 
     session = commands.add_parser(
         "hook",
-        description="What Claude Code's SessionStart hook runs (reads the hook's JSON on stdin, if any). In an "
+        description="What Claude Code's hooks run (they read the hook's JSON on stdin). session-start: in an "
         "equipped project that has an executable scripts/doctor it prints that doctor's output (at most 2,000 "
         "characters, one header line first; time limit 10 seconds, OUTFITTER_HOOK_TIMEOUT overrides) as "
-        "context for the session, never as a gate. Anything else, an unknown event or a failure: no output, exit 0.",
+        "context for the session, never as a gate. pre-tool-use (matcher mcp__outfitter-browser__.*): the first "
+        "session to call the dedicated browser's tools takes its turn; another session is refused (exit 2, the "
+        "holder and how to free it on stderr). session-end: frees the turn the session holds. notification: "
+        "while the session holds the turn, shows one notice on this Mac per wait. The turn is guidance between "
+        "Claude Code sessions, not a boundary: another program can still attach to the port. Anything else, "
+        "an unknown event or a failure: no output, exit 0 (the turn never locks anyone out by accident).",
     )
-    session.add_argument("event", nargs="?", default="", help="the event: session-start")
+    session.add_argument("event", nargs="?", default="", help="the event: session-start, pre-tool-use, session-end or notification")
 
     flow = commands.add_parser(
         "workflow",
@@ -140,13 +145,16 @@ def parser():
     begin = actions.add_parser(
         "start",
         help="Launch the dedicated browser.",
-        description="Launch the dedicated browser and record who uses it. Only one session uses it at a time.",
+        description="Launch the dedicated browser and record who uses it. Only one session uses it at a time: in an "
+        "equipped project a hook gives the browser's turn to the first Claude Code session that calls its tools "
+        "and refuses the others until that session ends or the browser stops. The turn is guidance between "
+        "Claude Code sessions, not a boundary: another program can still attach to the port.",
     )
-    begin.add_argument("--owner", help="who is using the browser (default: unknown)")
+    begin.add_argument("--owner", help="who is using the browser (default: the project, its main checkout)")
     end = actions.add_parser(
         "stop",
         help="Stop the dedicated browser.",
-        description="Stop the dedicated browser and free it for the next session.",
+        description="Stop the dedicated browser and free it, and its turn, for the next session.",
     )
     end.add_argument("--owner", help="stop it only when this is the recorded owner")
     actions.add_parser(
@@ -367,7 +375,7 @@ def run_browser(args):
     options = dict(emit=print, emit_error=lambda text: print(text, file=sys.stderr))
     try:
         if args.action == "start":
-            return browser.start(where, args.owner, **options)
+            return browser.start(where, args.owner or workspace.project_root(os.getcwd()), **options)
         if args.action == "stop":
             return browser.stop(where, args.owner, **options)
         return browser.status(where, **options)
@@ -499,7 +507,7 @@ def main(argv=None):
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
     if args.command == "hook":
-        return hook.run(args.event, os.getcwd(), sys.stdin)
+        return hook.run(args.event, os.getcwd(), sys.stdin, emit_error=lambda text: print(text, file=sys.stderr))
     if args.command == "workflow":
         return run_workflow(args)
     if args.command == "doctor":

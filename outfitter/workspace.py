@@ -6,7 +6,8 @@ Outfitter adds three things to a project and records each in `OUTFITTER_HOME/wor
 * an MCP server `outfitter-browser` in Claude Code's local scope, run through `claude`;
 * the rules `Read(./.env)`, `Read(./.env.*)`, `Read(./**/*.p8)` and `Read(./**/*.pem)` in `permissions.deny` of
   `.claude/settings.local.json`, the rules in ASK_RULES (the actions that always stop) in its `permissions.ask`,
-  and a `hooks.SessionStart` entry running `outfitter hook session-start` (see hook.py);
+  and the hook entries `SessionStart`, `PreToolUse` (matcher `mcp__outfitter-browser__.*`), `SessionEnd` and
+  `Notification`, each running `outfitter hook <event>` (see hook.py);
 * the line `.claude/settings.local.json` in the repository's `.git/info/exclude`;
 * when the project holds a `TECH_STACK.md`, a pointer block to it, between two markers, in the project's agent
   instruction file (`AGENTS.md`, else `CLAUDE.md`, else a new `AGENTS.md`), recorded with its SHA-256;
@@ -329,15 +330,18 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     ask = list((settings or {}).get("permissions", {}).get("ask", []))
     missing_ask = [] if problem else [rule for rule in ASK_RULES if rule not in ask]
     steps += [("add", f"rule {rule} in permissions.ask of {settings_path}", None) for rule in missing_ask]
-    wanted = hooks.entry()
-    commands = hooks.owned(old.get("hook"))
-    found_hooks = [] if problem else hooks.present(settings or {}, commands)
-    lookalikes = [] if problem else hooks.foreign(settings or {}, commands)
-    hook_action = None if problem or found_hooks == [wanted] else "update" if found_hooks else "add"
-    if hook_action:
-        steps.append((hook_action, f"hook SessionStart in {settings_path}", None))
-    for other in lookalikes:
-        emit(f"preserved: hook {other.get('command')} in {settings_path} ({NOT_OURS})")
+    hook_actions = {}  # event -> (action, the commands that are ours)
+    for event, (event_name, _) in hooks.EVENTS.items():
+        wanted = hooks.entry(event)
+        commands = hooks.owned(hooks.recorded_command(old, event), event)
+        found_hooks = [] if problem else hooks.present(settings or {}, commands, event)
+        lookalikes = [] if problem else hooks.foreign(settings or {}, commands, event)
+        action = None if problem or found_hooks == [wanted] else "update" if found_hooks else "add"
+        if action:
+            hook_actions[event] = (action, commands)
+            steps.append((action, f"hook {event_name} in {settings_path}", None))
+        for other in lookalikes:
+            emit(f"preserved: hook {other.get('command')} in {settings_path} ({NOT_OURS})")
 
     exclude = _exclude_path(root)
     exclude_text = _read_text(exclude) if exclude else ""
@@ -369,7 +373,10 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     rules = sorted((set(old.get("rules", [])) & set(deny) if not problem else set(old.get("rules", []))) | set(missing))
     old_asks = {rule for rule in old.get("asks", []) if rule in ASK_RULES}
     asks = sorted((old_asks & set(ask) if not problem else old_asks) | set(missing_ask))
-    hook_line = old.get("hook") if problem else wanted["command"]
+    hook_line = old.get("hook") if problem else hooks.hook_command()
+    turn_lines = (
+        old.get("hooks") if problem else {event: hooks.hook_command(event) for event in hooks.TURN_EVENTS}
+    )
     changing = [step for step in steps if step[0] != "preserve"]
     status = 1 if any(step[0] == "preserve" for step in steps) else 0
 
@@ -381,6 +388,8 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
             found["asks"] = asks
         if hook_line:
             found["hook"] = hook_line
+        if turn_lines:
+            found["hooks"] = dict(turn_lines)
         if mcp:
             found["mcp"] = mcp
         if stack_record:
@@ -423,21 +432,21 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
             emit(f"{'added' if mcp_action == 'add' else 'updated'}  {server}")
         else:
             status = 1
-    if missing or missing_ask or hook_action:
+    if missing or missing_ask or hook_actions:
         data = settings if settings is not None else {}
         if missing:
             data.setdefault("permissions", {})["deny"] = deny + missing
         if missing_ask:
             data.setdefault("permissions", {})["ask"] = ask + missing_ask
-        if hook_action:
-            hooks.add(data, commands)
+        for event, (_, commands) in hook_actions.items():
+            hooks.add(data, commands, event)
         _write_settings(settings_path, data)
         for rule in missing:
             emit(f"added  rule {rule} in {settings_path}")
         for rule in missing_ask:
             emit(f"added  rule {rule} in permissions.ask of {settings_path}")
-        if hook_action:
-            emit(f"{'added' if hook_action == 'add' else 'updated'}  hook SessionStart in {settings_path}")
+        for event, (action, _) in hook_actions.items():
+            emit(f"{'added' if action == 'add' else 'updated'}  hook {hooks.EVENTS[event][0]} in {settings_path}")
     if add_exclude:
         gap = "" if not exclude_text or exclude_text.endswith("\n") else "\n"
         write_atomic(exclude, (exclude_text + gap + SETTINGS + "\n").encode("utf-8"), _mode(exclude))
@@ -488,14 +497,16 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
     recorded_asks = [rule for rule in old.get("asks", []) if rule in ASK_RULES]
     ask = list((settings or {}).get("permissions", {}).get("ask", []))
     present_asks = [rule for rule in recorded_asks if rule in ask]
-    commands = {old["hook"]} if isinstance(old.get("hook"), str) and old["hook"] else set()
-    hook_there = bool(commands) and bool(hooks.present(settings or {}, commands))
-    if (recorded or recorded_asks or old.get("hook")) and problem:
+    hooks_there = {}  # event -> the recorded command, for each of our entries still in the file
+    for event in hooks.EVENTS:
+        command = hooks.recorded_command(old, event)
+        if command and hooks.present(settings or {}, {command}, event, any_matcher=True):
+            hooks_there[event] = {command}
+    if (recorded or recorded_asks or old.get("hook") or old.get("hooks")) and problem:
         steps.append(_preserve(settings_path, problem, "removed"))
     steps += [("remove", f"rule {rule} from {settings_path}", None) for rule in present]
     steps += [("remove", f"rule {rule} from permissions.ask of {settings_path}", None) for rule in present_asks]
-    if hook_there:
-        steps.append(("remove", f"hook SessionStart from {settings_path}", None))
+    steps += [("remove", f"hook {hooks.EVENTS[event][0]} from {settings_path}", None) for event in hooks_there]
     exclude = _exclude_path(root) if old.get("exclude") else None
     exclude_text = _read_text(exclude) if exclude else ""
     drop_exclude = SETTINGS in exclude_text.splitlines()
@@ -555,7 +566,9 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
             left["asks"] = old["asks"]
         if old.get("hook"):
             left["hook"] = old["hook"]
-    if present or present_asks or hook_there:
+        if old.get("hooks"):
+            left["hooks"] = old["hooks"]
+    if present or present_asks or hooks_there:
         data = settings
         permissions = data.get("permissions", {})
         for key, gone in (("deny", present), ("ask", present_asks)):
@@ -565,8 +578,8 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
                     del permissions[key]
         if not permissions:
             data.pop("permissions", None)
-        if hook_there:
-            hooks.remove(data, commands)
+        for event, commands in hooks_there.items():
+            hooks.remove(data, commands, event)
         if data or os.path.islink(settings_path):  # a link keeps its target, emptied
             _write_settings(settings_path, data)
         else:
@@ -575,8 +588,8 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
             emit(f"removed  rule {rule} from {settings_path}")
         for rule in present_asks:
             emit(f"removed  rule {rule} from permissions.ask of {settings_path}")
-        if hook_there:
-            emit(f"removed  hook SessionStart from {settings_path}")
+        for event in hooks_there:
+            emit(f"removed  hook {hooks.EVENTS[event][0]} from {settings_path}")
     if outcome == "removed":
         _remove_stack(root, stack)
         emit(f"removed  stack pointer from {stack_path}")
