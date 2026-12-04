@@ -47,6 +47,8 @@ class Scratch(unittest.TestCase):
             "OUTFITTER_HOME": str(self.state_dir),
             "OUTFITTER_SKILLS_DIR": str(self.skills),
             "OUTFITTER_SECURITY": str(self.keychain.executable),
+            "OUTFITTER_SIGNALBOX": str(self.tmp / "no-signalbox"),
+            "OUTFITTER_PORCHLIGHT": str(self.tmp / "no-porchlight"),
         }
 
     def run_cli(self, *args, stdin=subprocess.DEVNULL, env=None, cwd=None, input=None):

@@ -224,6 +224,13 @@ def run(event, cwd, stdin=None, emit=print):
                     json.loads(text)
                 except ValueError:
                     pass
+        paths = paths_module.from_environment()
+        try:
+            from .workflow import session_line
+
+            emit(session_line(paths, root))
+        except Exception:  # noqa: BLE001 - the settings line never stops the doctor's report
+            pass
         report = _doctor_report(root)
         if report is None:
             return 0

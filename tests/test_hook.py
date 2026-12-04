@@ -18,6 +18,10 @@ ASKS = [
     "Bash(npm publish:*)",
 ]
 HEADER = "Project doctor report (scripts/doctor):"
+WORKFLOW = (
+    "worktree automatic, commit automatic, pull-request automatic, merge automatic, cleanup automatic, "
+    "signalbox off, porchlight off"
+)
 
 
 class Hooked(Workspace):
@@ -38,9 +42,17 @@ class Hooked(Workspace):
         script.write_text("#!/bin/sh\n" + body)
         script.chmod(mode)
 
-    def hook(self, event="session-start", cwd=None, input=None, **env):
+    def hook_raw(self, event="session-start", cwd=None, input=None, **env):
         merged = dict(self.env, **env)
         return self.run_cli("hook", event, cwd=cwd or self.project, env=merged, input=input)
+
+    def hook(self, *args, **kwargs):
+        """The hook's result without the workflow settings line (tests/test_workflow.py covers it)."""
+        result = self.hook_raw(*args, **kwargs)
+        first, _, rest = result.stdout.partition("\n")
+        if first.startswith("Workflow: "):
+            result.stdout = rest
+        return result
 
     def equip(self):
         self.install_global()
@@ -195,7 +207,7 @@ class Hook(Hooked):
     def test_an_open_stdin_does_not_hold_the_hook_in_an_equipped_project(self):
         self.equip()
         self.doctor_script("echo hi\n")
-        self.assertEqual(self._hook_with_open_stdin(self.project), (0, f"{HEADER}\nhi\n", ""))
+        self.assertEqual(self._hook_with_open_stdin(self.project), (0, f"Workflow: {WORKFLOW}\n{HEADER}\nhi\n", ""))
 
     def test_a_broken_ledger_is_silent(self):
         self.install_global()

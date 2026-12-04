@@ -367,3 +367,63 @@ class DevTools:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+
+
+LINKABLE = textwrap.dedent(
+    """\
+    #!{python}
+    import json, os, sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    name = os.path.basename(os.path.abspath(__file__))
+    argv = sys.argv[1:]
+    with open(os.path.join(here, name + ".jsonl"), "a") as log:
+        log.write(json.dumps({{"argv": argv, "cwd": os.getcwd()}}) + "\\n")
+    linked = os.path.join(here, name + ".linked")
+    exits = os.path.join(here, name + ".init-exit")
+    if argv[:1] == ["init"]:
+        code = int(open(exits).read()) if os.path.exists(exits) else 0
+        if code == 0:
+            open(linked, "w").close()
+        else:
+            print(name + ": error: nothing answered Gate", file=sys.stderr)
+        sys.exit(code)
+    if argv[:1] == ["deinit"]:
+        gone = os.path.join(here, name + ".deinit-exit")
+        code = int(open(gone).read()) if os.path.exists(gone) else 0
+        if code == 0 and os.path.exists(linked):
+            os.remove(linked)
+        sys.exit(code)
+    if argv[:1] == ["status"]:
+        if os.path.exists(linked):
+            print(os.path.basename(os.getcwd()))
+            sys.exit(0)
+        sys.exit(0 if name == "porchlight" else 1)
+    """
+)
+
+
+class Linkable:
+    """A stand-in `signalbox` or `porchlight`: records argv and cwd, can be linked, and can fail."""
+
+    def __init__(self, folder, name):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.name = name
+        self.executable = install_executable(self.folder, name, LINKABLE)
+
+    def calls(self):
+        file = self.folder / f"{self.name}.jsonl"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def commands(self):
+        """The calls that change something: init and deinit."""
+        return [c for c in self.calls() if c["argv"][:1] in (["init"], ["deinit"])]
+
+    def link(self):
+        (self.folder / f"{self.name}.linked").touch()
+
+    def linked(self):
+        return (self.folder / f"{self.name}.linked").exists()
+
+    def fail(self, verb, code):
+        (self.folder / f"{self.name}.{verb}-exit").write_text(str(code))

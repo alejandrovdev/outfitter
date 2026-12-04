@@ -7,10 +7,11 @@ calls.
 
 import argparse
 import getpass
+import json
 import os
 import sys
 
-from . import __version__, browser, doctor, hook, installer, notify, paths, probe, secret_run, secrets, workspace
+from . import __version__, browser, doctor, hook, installer, notify, paths, probe, secret_run, secrets, workflow, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -54,7 +55,11 @@ def parser():
         "Install outfitter's skill and state, or equip one project "
         "(the project install also links TECH_STACK.md in the agent instructions when the project has one, "
         "adds ask rules for the actions that always stop and a SessionStart hook that shows the project's "
-        "doctor report; the ask rules prompt in every permission mode, bypassPermissions included).",
+        "doctor report; the ask rules prompt in every permission mode, bypassPermissions included). "
+        "The global install also sets the workflow (see outfitter workflow --help): with a terminal it shows "
+        "a checklist of the steps, with --yes it writes the defaults when none are saved. The project install, "
+        "with the signalbox or porchlight step automatic and that program installed, links the project with "
+        "its `init <folder> --yes` and records it; the project uninstall unlinks only what outfitter linked.",
         scope=True,
     )
     command(
@@ -73,6 +78,41 @@ def parser():
         "context for the session, never as a gate. Anything else, an unknown event or a failure: no output, exit 0.",
     )
     session.add_argument("event", nargs="?", default="", help="the event: session-start")
+
+    flow = commands.add_parser(
+        "workflow",
+        help="Choose which steps of a project's delivery the agent does by itself.",
+        description="Each step of the delivery workflow has a state: automatic (the agent does it; the default "
+        "of every step), ask (it asks first) or off (it skips it). Steps: "
+        + ", ".join(workflow.STEPS)
+        + ". The settings are in outfitter's state folder, never in the project: --scope global sets the "
+        "defaults, --scope workspace overrides them for one project. signalbox and porchlight apply only when "
+        "installed (shown as not installed and treated as off otherwise); with them automatic, the project "
+        "install links the project with their init, and porchlight then keeps one ready session per linked "
+        "project. A session reads its settings from the session-start line and from "
+        "`outfitter workflow show --scope workspace --json`.",
+    )
+    flow_actions = flow.add_subparsers(dest="action", metavar="<action>")
+
+    def flow_scope(sub):
+        sub.add_argument("--scope", choices=["global", "workspace"], default="global", help="global: the defaults; workspace: one project (default: global)")
+        sub.add_argument("--cwd", default=".", metavar="FOLDER", help="the project folder for --scope workspace (default: the current folder)")
+
+    flow_show = flow_actions.add_parser(
+        "show", help="Print each step's state.", description="Print each step's effective state; a program that is not installed is off."
+    )
+    flow_scope(flow_show)
+    flow_show.add_argument("--json", action="store_true", help='print {"scope", "root", "steps": {step: {"state", "configured", "installed"}}}')
+    flow_set = flow_actions.add_parser("set", help="Set one step's state.", description="Set one step to automatic, ask or off.")
+    flow_set.add_argument("step", metavar="<step>", help="one of: " + ", ".join(workflow.STEPS))
+    flow_set.add_argument("state", metavar="<state>", help="one of: " + ", ".join(workflow.STATES))
+    flow_scope(flow_set)
+    flow_reset = flow_actions.add_parser(
+        "reset",
+        help="Back to automatic.",
+        description="Global: every default back to automatic. Workspace: drop the project's overrides.",
+    )
+    flow_scope(flow_reset)
 
     check = commands.add_parser(
         "doctor",
@@ -336,6 +376,29 @@ def run_browser(args):
         return 1
 
 
+def run_workflow(args):
+    where = paths.from_environment()
+    emit_error = lambda text: print(text, file=sys.stderr)
+    root = workspace.project_root(args.cwd) if args.scope == "workspace" else None
+    try:
+        if args.action == "show":
+            found = workflow.effective(where, root)
+            print(json.dumps(workflow.as_json(args.scope, root, found), indent=2) if args.json else workflow.as_text(found))
+            return 0
+        if not notify.require_install(where, emit_error):
+            return 1
+        if args.action == "set":
+            workflow.set_step(where, args.step, args.state, root)
+            print(f"{args.step}: {args.state} ({args.scope})")
+        else:
+            workflow.reset(where, root)
+            print(f"workflow reset ({args.scope})")
+    except installer.InstallerError as error:
+        emit_error(f"outfitter: {error}")
+        return 1
+    return 0
+
+
 def run_doctor(args):
     if args.scope == "workspace" and not os.path.isdir(args.cwd):
         print(f"outfitter: error: --cwd is not a folder: {args.cwd}", file=sys.stderr)
@@ -374,7 +437,11 @@ def run_installer(args):
             return run(where, args.cwd, **options)
         if args.command == "uninstall":
             return installer.uninstall(where, purge=args.purge, **options)
-        return installer.install(where, sync=args.command == "sync", **options)
+        status = installer.install(where, sync=args.command == "sync", **options)
+        if args.command == "install" and not args.dry_run and os.path.isfile(where.marker):
+            ask_choices = not args.yes and sys.stdin.isatty()
+            workflow.configure(where, ask_choices, lambda: input("> "), print)
+        return status
     except installer.InstallerError as error:
         print(f"outfitter: {error}", file=sys.stderr)
         return 1
@@ -388,6 +455,16 @@ def main(argv=None):
             commands.error("name a command")
         if args.command == "browser" and args.action is None:
             commands.error("name an action: start, stop or status")
+        if args.command == "workflow":
+            if args.action is None:
+                commands.error("name an action: show, set or reset")
+            if args.action == "set":
+                if args.step not in workflow.STEPS:
+                    commands.error(f"unknown step {args.step!r}: use one of {', '.join(workflow.STEPS)}")
+                if args.state not in workflow.STATES:
+                    commands.error(f"unknown state {args.state!r}: use one of {', '.join(workflow.STATES)}")
+            if args.scope == "workspace" and not os.path.isdir(args.cwd):
+                commands.error(f"--cwd is not a folder: {args.cwd}")
         if args.command == "notify" and args.action is None:
             commands.error("name an action: send or status")
         if args.command == "secret":
@@ -423,6 +500,8 @@ def main(argv=None):
         return stop.code if isinstance(stop.code, int) else 0
     if args.command == "hook":
         return hook.run(args.event, os.getcwd(), sys.stdin)
+    if args.command == "workflow":
+        return run_workflow(args)
     if args.command == "doctor":
         return run_doctor(args)
     if args.command == "browser":

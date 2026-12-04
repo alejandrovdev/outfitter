@@ -15,7 +15,7 @@ import shutil
 import socket
 import subprocess
 
-from . import __version__, browser, hook, installer, workspace
+from . import __version__, browser, hook, installer, workflow, workspace
 from . import paths as paths_module
 
 MIN_CLAUDE = (2, 1, 211)
@@ -318,6 +318,24 @@ def _project_doctor(root):
     return _fail("project-doctor", "scripts/doctor is not executable", "chmod +x scripts/doctor")
 
 
+def _workflow(paths, root):
+    """An information line with the settings, and for each automatic, installed linked program a check."""
+    try:
+        found = workflow.effective(paths, root)
+    except installer.InstallerError as error:
+        return [_fail("workflow", str(error), f"repair or remove {paths.workflow}")]
+    out = [_check("workflow", "info", ", ".join(f"{step} {state}" for step, (state, _, _) in found.items()))]
+    for tool in workflow.TOOLS:
+        if found[tool][0] != "automatic":
+            continue
+        name = f"{tool}-link"
+        if workflow.linked(tool, root):
+            out.append(_ok(name))
+        else:
+            out.append(_fail(name, f"the project is not linked in {tool}", workflow.init_command(tool, root)))
+    return out
+
+
 def _workspace(paths, cwd):
     root = workspace.project_root(cwd)
     state, first = _state(paths)
@@ -340,7 +358,7 @@ def _workspace(paths, cwd):
         out.append(_exclude(root))
     out.append(_stack_record(root, entry))
     out.append(_project_doctor(root))
-    return out
+    return out + _workflow(paths, root)
 
 
 def run(paths, scope, cwd):

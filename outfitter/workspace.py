@@ -9,7 +9,10 @@ Outfitter adds three things to a project and records each in `OUTFITTER_HOME/wor
   and a `hooks.SessionStart` entry running `outfitter hook session-start` (see hook.py);
 * the line `.claude/settings.local.json` in the repository's `.git/info/exclude`;
 * when the project holds a `TECH_STACK.md`, a pointer block to it, between two markers, in the project's agent
-  instruction file (`AGENTS.md`, else `CLAUDE.md`, else a new `AGENTS.md`), recorded with its SHA-256.
+  instruction file (`AGENTS.md`, else `CLAUDE.md`, else a new `AGENTS.md`), recorded with its SHA-256;
+* when the workflow settings make signalbox or porchlight automatic and the program is installed, the
+  link of the project in it (`<tool> init <root> --yes`), recorded under `links` so that uninstall runs
+  `<tool> deinit <root> --yes` only for a link outfitter made.
 """
 
 import hashlib
@@ -20,6 +23,7 @@ import shutil
 import subprocess
 
 from . import hook as hooks
+from . import workflow
 from . import paths as paths_module
 from .installer import InstallerError, check_locations, git_environment, read_state, write_atomic
 from .paths import Paths
@@ -349,6 +353,19 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     elif stack in ("edited", "foreign", "unsafe"):
         steps.append(_preserve(os.path.join(root, stack_name), STACK_REASONS[stack], "updated"))
 
+    old_links = {t: True for t in workflow.TOOLS if isinstance(old.get("links"), dict) and old["links"].get(t)}
+    links = dict(old_links)
+    try:
+        wanted_tools = [
+            t for t, (state, _, there) in workflow.effective(paths, root).items() if t in workflow.TOOLS and state == "automatic" and there
+        ]
+    except InstallerError as error:
+        emit_error(f"outfitter: {error}")
+        wanted_tools = []
+        steps.append(_preserve(paths.workflow, "cannot be read, so no project is linked", "applied"))
+    to_link = [t for t in wanted_tools if t not in old_links and not workflow.linked(t, root)]
+    steps += [("link", f"project in {t}: {workflow.init_command(t, root)}", None) for t in to_link]
+
     rules = sorted((set(old.get("rules", [])) & set(deny) if not problem else set(old.get("rules", []))) | set(missing))
     old_asks = {rule for rule in old.get("asks", []) if rule in ASK_RULES}
     asks = sorted((old_asks & set(ask) if not problem else old_asks) | set(missing_ask))
@@ -368,6 +385,8 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
             found["mcp"] = mcp
         if stack_record:
             found["stack"] = stack_record
+        if links:
+            found["links"] = dict(links)
         return found
 
     if not changing and root in ledger and entry(old.get("mcp")) == old:
@@ -426,6 +445,15 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     if stack == "missing":
         stack_record = _add_stack(root, stack_name, old_stack)
         emit(f"added  stack pointer to {STACK_RECORD} in {os.path.join(root, stack_name)}")
+    for tool in to_link:
+        code, said = workflow.run_tool(tool, ["init", root, "--yes"], root)
+        if code == 0:
+            links[tool] = True
+            emit(f"linked  project in {tool}")
+        else:
+            status = 1
+            emit_error(f"{tool} init failed (exit {code}){': ' + said if said else ''}")
+            emit_error(f"to link it yourself, run: {workflow.init_command(tool, root).removesuffix(' --yes')}")
     for step in steps:
         if step[0] == "preserve":
             _show_steps([step], emit, False)
@@ -480,6 +508,16 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
         steps.append(("remove", f"stack pointer from {stack_path}", None))
     elif outcome in ("edited", "unsafe"):
         steps.append(_preserve(stack_path, STACK_REASONS[outcome], "removed"))
+    recorded_links = [t for t in workflow.TOOLS if isinstance(old.get("links"), dict) and old["links"].get(t)]
+    to_unlink, stale = [], []
+    for tool in recorded_links:
+        if not workflow.installed(tool):
+            steps.append(_preserve(f"project link in {tool}", f"{tool} is not installed", "removed"))
+        elif workflow.linked(tool, root):
+            to_unlink.append(tool)
+            steps.append(("unlink", f"project in {tool}: {workflow.deinit_command(tool, root)}", None))
+        else:
+            stale.append(tool)
     status = 1 if any(step[0] == "preserve" for step in steps) else 0
     if dry_run or confirm is not None:
         _show_steps(steps, emit, True)
@@ -490,6 +528,18 @@ def uninstall(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emi
             emit("Nothing was changed.")
             return 1
     left = {}
+    left_links = {t: True for t in recorded_links if t not in to_unlink and t not in stale}
+    for tool in to_unlink:
+        code, said = workflow.run_tool(tool, ["deinit", root, "--yes"], root)
+        if code == 0:
+            emit(f"unlinked  project in {tool}")
+        else:
+            status = 1
+            left_links[tool] = True
+            emit_error(f"{tool} deinit failed (exit {code}){': ' + said if said else ''}")
+            emit_error(f"to unlink it yourself, run: {workflow.deinit_command(tool, root).removesuffix(' --yes')}")
+    if left_links:
+        left["links"] = left_links
     if mcp_live:
         gone = _run([claude, "mcp", "remove", "-s", "local", SERVER], root)
         if gone.returncode != 0:
