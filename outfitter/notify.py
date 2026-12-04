@@ -7,16 +7,15 @@ request URL, so every error goes through `redact` before anyone sees it.
 
 import json
 import math
-import os
-import socket
+import re
 import subprocess
 import time
-import urllib.error
 import urllib.request
 
 from . import installer, keychain, paths as paths_module
 from .browser import NOT_INSTALLED
 
+TOKEN_FORM = re.compile(r"\d+:[A-Za-z0-9_-]+")
 ACCOUNT = keychain.BOT_TOKEN_ACCOUNT
 MAX_LINKS = 3
 SETUP_WAIT = 120
@@ -37,6 +36,10 @@ def redact(text, token):
     if token:
         text = text.replace(token, "<token>")
     return text
+
+
+def seconds(count):
+    return "1 second" if count == 1 else f"{count:g} seconds"
 
 
 def require_install(paths, emit_error):
@@ -60,28 +63,32 @@ def parse_link(text):
 
 def call(token, method, payload=None, timeout=15.0):
     """One Bot API request; returns `result`. Errors carry no token."""
-    request = urllib.request.Request(
-        f"{paths_module.telegram_api()}/bot{token}/{method}",
-        data=json.dumps(payload or {}).encode(),
-        headers={"Content-Type": "application/json"},
-    )
+    if not TOKEN_FORM.fullmatch(token or ""):
+        raise TelegramError(f"{method}: the stored token is not a bot token")
     try:
+        request = urllib.request.Request(
+            f"{paths_module.telegram_api()}/bot{token}/{method}",
+            data=json.dumps(payload or {}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
         with urllib.request.urlopen(request, timeout=timeout) as reply:
             body = json.load(reply)
-    except urllib.error.HTTPError as error:
-        error.close()
-        raise TelegramError(f"{method}: HTTP {error.code}", token) from None
-    except (urllib.error.URLError, socket.timeout, OSError, ValueError) as error:
-        reason = getattr(error, "reason", error)
-        raise TelegramError(f"{method}: {reason.__class__.__name__}: {reason}", token) from None
+    except Exception as error:  # the URL holds the token: nothing raw may escape
+        if hasattr(error, "close"):
+            error.close()
+        code = getattr(error, "code", None)
+        reason = f"HTTP {code}" if code else f"{error.__class__.__name__}: {getattr(error, 'reason', error)}"
+        raise TelegramError(f"{method}: {reason}", token) from None
     if not isinstance(body, dict) or not body.get("ok"):
-        raise TelegramError(f"{method}: {body.get('description', 'refused') if isinstance(body, dict) else 'bad reply'}", token)
+        description = body.get("description", "refused") if isinstance(body, dict) else "bad reply"
+        raise TelegramError(f"{method}: {description}", token)
     return body.get("result")
 
 
 def updates(token, offset, timeout):
     """Long-poll getUpdates; the socket waits a little longer than Telegram does."""
-    return call(token, "getUpdates", {"offset": offset, "timeout": timeout}, timeout=timeout + 5) or []
+    found = call(token, "getUpdates", {"offset": offset, "timeout": timeout}, timeout=timeout + 5)
+    return [u for u in found if isinstance(u, dict) and isinstance(u.get("update_id"), int)] if isinstance(found, list) else []
 
 
 # State ------------------------------------------------------------------------------------
@@ -115,17 +122,15 @@ def configured(paths):
 def setup(paths, token, *, emit=print, emit_error=print, wait_seconds=SETUP_WAIT):
     """Check the token, store it, learn the chat id. `token` is typed by the person."""
     token = token.strip()
-    try:
-        keychain.validate(token, "the token")
-    except keychain.KeychainError as error:
-        emit_error(f"outfitter: {error}")
+    if not TOKEN_FORM.fullmatch(token):
+        emit_error("outfitter: that is not a bot token (it looks like 123456:ABC-def): nothing was stored")
         return 1
     try:
         call(token, "getMe")
     except TelegramError as error:
         emit_error(f"outfitter: Telegram did not accept the token ({error})")
         return 1
-    emit(f"Now send any message to your bot in Telegram. Waiting up to {wait_seconds} seconds.")
+    emit(f"Now send any message to your bot in Telegram. Waiting up to {seconds(wait_seconds)}.")
     chat = offset = None
     deadline = time.monotonic() + wait_seconds
     next_offset = 0
@@ -134,9 +139,9 @@ def setup(paths, token, *, emit=print, emit_error=print, wait_seconds=SETUP_WAIT
             wait = max(1, min(POLL_SECONDS, math.ceil(deadline - time.monotonic())))
             for update in updates(token, next_offset, wait):
                 next_offset = max(next_offset, update["update_id"] + 1)
-                message = update.get("message") or {}
-                if message.get("chat", {}).get("id") is not None:
-                    chat, offset = message["chat"], next_offset
+                found = (update.get("message") or {}).get("chat")
+                if isinstance(found, dict) and isinstance(found.get("id"), int):
+                    chat, offset = found, next_offset
                     break
     except TelegramError as error:
         emit_error(f"outfitter: Telegram failed while waiting ({error})")
@@ -149,7 +154,7 @@ def setup(paths, token, *, emit=print, emit_error=print, wait_seconds=SETUP_WAIT
     except keychain.KeychainError as error:
         emit_error(f"outfitter: {error}")
         return 1
-    name = chat.get("first_name") or str(chat["id"])
+    name = str(chat.get("first_name") or chat["id"])
     write_config(paths, {"chat_id": chat["id"], "name": name, "offset": offset, "last_message_id": 0})
     emit(f"Telegram is set up: messages go to {name}.")
     return 0
@@ -213,20 +218,32 @@ def send(paths, text, links, *, emit=print, emit_error=print):
 # wait -------------------------------------------------------------------------------------
 
 
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
 def _answer(update, chat_id, last):
-    """The answer in one update, or None when it is not one for us."""
-    callback = update.get("callback_query")
+    """The answer in one update, or None when it is not one for us (or malformed)."""
+    callback = _dict(update.get("callback_query"))
     if callback:
-        message = callback.get("message") or {}
+        message = _dict(callback.get("message"))
         if (
-            message.get("chat", {}).get("id") == chat_id
-            and message.get("message_id", 0) >= last
+            _dict(message.get("chat")).get("id") == chat_id
+            and isinstance(message.get("message_id"), int)
+            and message["message_id"] >= last
             and callback.get("data") in ANSWERS
+            and isinstance(callback.get("id"), str)
         ):
-            return callback["data"], callback.get("id")
+            return callback["data"], callback["id"]
         return None
-    message = update.get("message") or {}
-    if message.get("chat", {}).get("id") == chat_id and message.get("message_id", 0) > last and message.get("text"):
+    message = _dict(update.get("message"))
+    if (
+        _dict(message.get("chat")).get("id") == chat_id
+        and isinstance(message.get("message_id"), int)
+        and message["message_id"] > last
+        and isinstance(message.get("text"), str)
+        and message["text"]
+    ):
         return message["text"], None
     return None
 
@@ -242,13 +259,16 @@ def wait(paths, timeout=DEFAULT_WAIT, *, emit=print, emit_error=print):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                emit_error(f"No answer within {timeout:g} seconds.")
+                emit_error(f"No answer within {seconds(timeout)}.")
                 return 1
             poll = max(1, min(POLL_SECONDS, math.ceil(remaining)))
             for update in updates(token, config.get("offset", 0), poll):
                 config["offset"] = max(config.get("offset", 0), update["update_id"] + 1)
                 found = _answer(update, config["chat_id"], config.get("last_message_id", 0))
-                write_config(paths, config)
+                fresh = read_config(paths)  # a concurrent send may have changed the rest
+                fresh["offset"] = config["offset"]
+                write_config(paths, fresh)
+                config["last_message_id"] = fresh.get("last_message_id", 0)
                 if found:
                     text, callback_id = found
                     if callback_id:

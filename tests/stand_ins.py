@@ -111,7 +111,7 @@ class Telegram:
                     return self.reply(200, {"ok": True, "result": {"id": 1, "username": "stand_in_bot"}})
                 if method == "getUpdates":
                     offset = payload.get("offset", 0)
-                    found = [u for u in stand_in.updates if u["update_id"] >= offset]
+                    found = [u for u in stand_in.updates if u.get("update_id", 10**9) >= offset]
                     if not found:
                         threading.Event().wait(min(payload.get("timeout", 0), 0.2))
                     return self.reply(200, {"ok": True, "result": found})

@@ -10,7 +10,7 @@ from . import paths
 
 SERVICE = "outfitter"
 BOT_TOKEN_ACCOUNT = "telegram-bot-token"
-FORBIDDEN = ('"', "\\", "\n", "\r")
+FORBIDDEN = ('"', "\\", "\n", "\r", "\0")
 
 
 class KeychainError(Exception):
@@ -33,7 +33,7 @@ def _run(args, stdin=None):
 
 def validate(text, what):
     if any(c in text for c in FORBIDDEN) or not text:
-        raise KeychainError(f"{what} must not be empty or contain a double quote, backslash or line break")
+        raise KeychainError(f"{what} must not be empty or contain a double quote, backslash, line break or NUL")
 
 
 def store(service, account, secret):

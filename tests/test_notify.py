@@ -82,7 +82,7 @@ class KeychainWrapper(Notify):
         self.assertFalse(keychain.delete("outfitter", "a"))
 
     def test_a_secret_that_needs_escaping_is_refused(self):
-        for secret in ('a"b', "a\\b", "a\nb", ""):
+        for secret in ('a"b', "a\\b", "a\nb", "a\0b", ""):
             with self.subTest(secret=secret), self.assertRaises(keychain.KeychainError):
                 keychain.store("outfitter", "a", secret)
         self.assertEqual(self.keychain.calls(), [])
@@ -124,7 +124,7 @@ class Setup(Notify):
         self.install()
         self.telegram.fail.add("getMe")
         errors = []
-        code = notify.setup(paths.from_environment(), TOKEN, emit=print, emit_error=errors.append, wait_seconds=1)
+        code = notify.setup(paths.from_environment(), TOKEN, emit=lambda text: None, emit_error=errors.append, wait_seconds=1)
         self.assertEqual(code, 1)
         self.assertTrue(errors)
         self.assertEqual(self.keychain.items(), {})
@@ -132,18 +132,63 @@ class Setup(Notify):
 
     def test_no_message_in_time_leaves_nothing_configured(self):
         self.install()
-        errors = []
-        code = notify.setup(paths.from_environment(), TOKEN, emit=print, emit_error=errors.append, wait_seconds=1)
+        errors, out = [], []
+        code = notify.setup(paths.from_environment(), TOKEN, emit=out.append, emit_error=errors.append, wait_seconds=1)
         self.assertEqual(code, 1)
+        self.assertIn("Waiting up to 1 second.", out[0])
         self.assertIn("No message reached the bot", errors[-1])
         self.assertFalse((self.state_dir / "notify.json").exists())
 
     def test_a_token_with_a_quote_is_refused_before_anything_is_stored(self):
         self.install()
         errors = []
-        code = notify.setup(paths.from_environment(), 'a"b', emit=print, emit_error=errors.append, wait_seconds=1)
+        code = notify.setup(paths.from_environment(), 'a"b', emit=lambda text: None, emit_error=errors.append, wait_seconds=1)
         self.assertEqual(code, 1)
         self.assertEqual(self.keychain.calls(), [])
+
+
+class BadTokens(Notify):
+    def test_a_token_that_is_not_a_bot_token_is_refused_without_echoing_it(self):
+        self.install()
+        for token in ("12:ab cd", "12:ab\tcd", "12:ab\x01cd", "nocolon", "12:", ":abc"):
+            with self.subTest(token=token):
+                out, errors = [], []
+                code = notify.setup(paths.from_environment(), token, emit=out.append, emit_error=errors.append, wait_seconds=1)
+                self.assertEqual(code, 1)
+                self.assertTrue(errors)
+                for text in out + errors:
+                    self.assertNotIn(token.strip(), text)
+        self.assertEqual(self.telegram.requests, [])
+        self.assertEqual(self.keychain.calls(), [])
+
+    def test_a_bad_stored_token_never_reaches_the_url_or_a_traceback(self):
+        self.configure()
+        keychain.store("outfitter", "telegram-bot-token", "12:ab\tcd")
+        for args in (("send", "hi"), ("wait", "--timeout", "1")):
+            result = self.run_cli("notify", *args)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertNotIn("ab\tcd", result.stdout + result.stderr)
+
+    def test_a_scheme_less_api_base_gives_a_redacted_error_and_no_traceback(self):
+        self.configure()
+        env = {**self.env, "OUTFITTER_TELEGRAM_API": "nourl"}
+        sent = self.run_cli("notify", "send", "hi", env=env)
+        waited = self.run_cli("notify", "wait", "--timeout", "1", env=env)
+        self.assertEqual(sent.returncode, 0)
+        self.assertIn("Telegram failed:", sent.stdout)
+        self.assertEqual(waited.returncode, 1)
+        for result in (sent, waited):
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertNotIn(TOKEN, result.stdout + result.stderr)
+        self.assertEqual(len(self.osascript.calls()), 1)
+
+
+class Plural(unittest.TestCase):
+    def test_one_second_and_n_seconds(self):
+        self.assertEqual(notify.seconds(1), "1 second")
+        self.assertEqual(notify.seconds(1.0), "1 second")
+        self.assertEqual(notify.seconds(2), "2 seconds")
+        self.assertEqual(notify.seconds(0.5), "0.5 seconds")
 
 
 class Send(Notify):
@@ -248,7 +293,7 @@ class Wait(Notify):
         self.assertEqual(self.config()["offset"], 11)
         again = self.run_cli("notify", "wait", "--timeout", "1")
         self.assertEqual((again.returncode, again.stdout), (1, ""))
-        self.assertIn("No answer within 1 seconds.", again.stderr)
+        self.assertIn("No answer within 1 second.", again.stderr)
         self.telegram.text(11, CHAT, "second", message + 2)
         self.assertEqual(self.run_cli("notify", "wait", "--timeout", "3").stdout, "second\n")
 
@@ -257,6 +302,37 @@ class Wait(Notify):
         self.sent()
         self.run_cli("notify", "wait", "--timeout", "1")
         self.assertEqual(self.telegram.calls("getUpdates")[-1]["offset"], 2)
+
+    def test_a_send_during_the_wait_keeps_its_message_id(self):
+        self.configure()
+        self.sent()
+        real = notify.updates
+
+        def interleaved(token, offset, timeout):
+            self.assertEqual(self.run_cli("notify", "send", "second").returncode, 0)
+            return real(token, offset, timeout)
+
+        self.telegram.text(10, 999, "other chat", 500)
+        self.telegram.text(11, CHAT, "answer", 900)
+        with mock.patch.object(notify, "updates", interleaved):
+            self.assertEqual(notify.wait(paths.from_environment(), 3, emit=lambda text: None), 0)
+        self.assertEqual(self.config()["last_message_id"], 102)
+        self.assertEqual(self.config()["offset"], 12)
+
+    def test_malformed_updates_are_skipped(self):
+        self.configure()
+        message = self.sent()
+        self.telegram.updates += [
+            {},
+            {"update_id": 5},
+            {"update_id": 6, "message": {}},
+            {"update_id": 7, "message": {"chat": "x", "message_id": "y", "text": 1}},
+            {"update_id": 8, "callback_query": {"data": "done"}},
+            {"update_id": 9, "callback_query": {"message": [], "data": []}},
+        ]
+        self.telegram.text(10, CHAT, "fine", message + 1)
+        result = self.run_cli("notify", "wait", "--timeout", "3")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "fine\n", ""))
 
     def test_without_setup_it_fails(self):
         self.install()
