@@ -49,7 +49,16 @@ Before each step that needs the browser or the computer, ask whether the person 
 you do, and say which surface you would use: browser, computer or both. Never act on it
 without the answer.
 
-## 6. The browser
+## 6. Prove each tool
+
+For each MCP server, CLI or API found, after the ask of step 5 when the call touches an
+account, make one read-only call: a version, a whoami, a list. Nothing that creates, changes
+or spends. Run a command through `outfitter probe run --name <tool> -- <command>`; for an MCP
+tool, call it and then run `outfitter probe record --name <tool> --result ok|fail`. Only the
+result is kept, never the output, so the file can be committed with `TECH_STACK.md`. Check
+`outfitter probe list`: never recommend a tool whose probe is not `ok`.
+
+## 7. The browser
 
 - Use only the dedicated profile: `outfitter browser start --owner <the project>`. Its tools
   carry the prefix `mcp__outfitter-browser__`.
@@ -57,10 +66,10 @@ without the answer.
   steps.
 - Never pass `filename` to its screenshot or snapshot tools: it writes into the project.
 - Never click a page's "reveal" through the browser tools: a revealed key would enter the
-  conversation. Use the key commands in step 8.
+  conversation. Use the key commands in step 9.
 - When the browser steps are done, free it: `outfitter browser stop --owner <the project>`.
 
-## 7. What is the person's
+## 8. What is the person's
 
 Hand these over, never do them: account sign-ups, logins, two-factor codes, CAPTCHAs and
 identity checks (never try to evade them), accepting terms or contracts, payments, sensitive
@@ -81,7 +90,7 @@ Ask explicitly each time and never proceed without a yes:
 - granting authorizations (OAuth consents, permission or role changes)
 - publishing (making a repository, an app or a page public)
 
-## 8. Keys never go through the conversation
+## 9. Keys never go through the conversation
 
 In this order:
 
@@ -93,7 +102,7 @@ In this order:
 To give a command its keys, use `outfitter secret run` first. Use `outfitter secret export`
 to a `.env` only when a tool must read a file.
 
-## 9. Report
+## 10. Report
 
 At the end, say what changed: what was installed, created or configured, and what is still
 the person's.
