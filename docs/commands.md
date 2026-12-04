@@ -15,6 +15,7 @@ that run another program say where they differ.
 
 ```text
 outfitter install [--scope {global,workspace}] [--cwd FOLDER] [--dry-run] [--yes]
+                  [--workflow STEP=STATE]...
 ```
 
 | Option | Meaning |
@@ -23,13 +24,36 @@ outfitter install [--scope {global,workspace}] [--cwd FOLDER] [--dry-run] [--yes
 | `--scope workspace` | One project: its browser server, rules, hook and links. |
 | `--cwd FOLDER` | The project folder for `--scope workspace` (default: the current folder). A worktree resolves to its main checkout. |
 | `--dry-run` | Show what would change and change nothing. |
-| `--yes` | Do not ask for confirmation. |
+| `--yes` | Do not ask: take every starting value and confirm. |
+| `--workflow STEP=STATE` | Answer the workflow screen: a step (`worktree`, `commit`, `pull-request`, `merge`, `cleanup`, `signalbox`, `porchlight`, `runners`) and its state (`automatic`, `ask`, `off`). Repeat it for each step; a step not named keeps its starting state. |
 
 The global install writes the skill to `~/.claude/skills/outfitter/` and the state folder
-(see [Configuration](configuration.md#files-outfitter-writes)). It also sets the workflow:
-with a terminal it shows a checklist of the seven steps, every one checked and automatic
-(Enter keeps it, a step's number cycles its state); with `--yes` it writes the defaults when
-none are saved.
+(see [Configuration](configuration.md#files-outfitter-writes)). It also sets the workflow.
+
+On a terminal both installs ask through screens, and change nothing until the last one is
+confirmed:
+
+| Install | Screens |
+| --- | --- |
+| global | the prerequisites (the doctor's checks), the workflow, a confirmation |
+| project | the plan (what the project gets), the workflow for this project, a confirmation |
+
+The workflow screen lists the eight steps, each automatic to start; Space cycles the step under
+the cursor through automatic, ask and off. A step of signalbox or porchlight shows
+`off (not installed)` and cannot change while that program is missing. Keys: up and down move,
+Enter accepts, Esc, Left or `<` goes back, `q` or Ctrl-C quits with `Nothing was changed.`
+
+On a terminal of at least 112 by 32 with 256 colours and a UTF-8 locale, the screens show the
+backpack with its headlamp, the steps and the name; at 80 by 24 they leave the art out; a
+smaller terminal gets a plain layout. `NO_COLOR` turns the colours off.
+
+Each screen can be answered with a flag instead: `--workflow` answers the workflow screen and
+`--yes` takes every starting value and confirms. Where the terminal cannot draw (curses does
+not start), the same screens are asked as numbered questions; when the input ends before a
+screen is answered, the command stops with `nothing answered "<screen>": give <flag>`. Without
+a terminal the install needs `--yes` (`no terminal to confirm: give --yes`). With `--yes` the
+global install writes the defaults when none are saved. `--dry-run` shows the plan without
+asking.
 
 The project install adds, in the project's main checkout:
 
@@ -43,8 +67,9 @@ The project install adds, in the project's main checkout:
   project's link, made with that program's own `init <folder> --yes`.
 
 Exit 0 when it installed or nothing changed; 1 when a file was preserved because it is not
-the one outfitter wrote, when you decline the confirmation, or on any other refusal; 2 when
-there is no terminal to confirm and no `--yes`.
+the one outfitter wrote, when you decline the confirmation or quit the screens, or on any other
+refusal; 2 when there is no terminal and no `--yes`, when the input ends before a screen is
+answered, or when a `--workflow` flag is not a known step and state.
 
 ### sync
 

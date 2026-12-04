@@ -3,10 +3,18 @@
 Each release of outfitter, newest first. Versions follow `MAJOR.MINOR.PATCH`; while the
 major version is 0, a minor release may change commands or the files outfitter writes.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-04
 
 ### Added
 
+- Install screens. On a terminal, `outfitter install` asks through screens: the global install
+  shows the prerequisites, the workflow and a confirmation; the project install shows its
+  plan, the workflow for the project and a confirmation. Space cycles a workflow step through
+  automatic, ask and off; Esc goes back; `q` quits without changing anything. On a terminal of
+  112 by 32 or more the screens show the backpack with its headlamp, whose glow breathes, and
+  the name in pixel letters; at 80 by 24 they leave the art out.
+- `--workflow STEP=STATE` on `outfitter install` answers the workflow screen; `--yes` takes
+  every starting value and confirms.
 - `outfitter actions status` and `outfitter actions apply`: read this month's GitHub Actions
   usage and, at 95% of the plan's included compute, set the repository variable `RUNNERS` to
   `off` on the private repositories of the signed-in account among the equipped projects
@@ -14,6 +22,13 @@ major version is 0, a minor release may change commands or the files outfitter w
   only where outfitter turned it off. `OUTFITTER_GH` names `gh`.
 - The `runners` workflow step, automatic by default: the session-start hook runs the check at
   most every six hours, in the background, and its line shows the last known percentage.
+
+### Changed
+
+- The global install's numbered workflow checklist is replaced by the workflow screen.
+- The skill tells the agent to run a project's CI tests on Linux by default, with macOS only
+  for what needs a Mac and never blocking a merge, and to honour the `RUNNERS` variable.
+- outfitter's own CI runs the required tests on Linux; a macOS job reports without blocking.
 
 ## [0.1.0] - 2026-12-04
 
