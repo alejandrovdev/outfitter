@@ -102,7 +102,8 @@ outfitter workflow set   <step> <state> [--scope {global,workspace}] [--cwd FOLD
 outfitter workflow reset [--scope {global,workspace}] [--cwd FOLDER]
 ```
 
-Steps: `worktree`, `commit`, `pull-request`, `merge`, `cleanup`, `signalbox`, `porchlight`.
+Steps: `worktree`, `commit`, `pull-request`, `merge`, `cleanup`, `signalbox`, `porchlight`,
+`runners`.
 States: `automatic`, `ask`, `off`. Every step is automatic until you change it.
 
 - `--scope global` (default) sets the defaults; `--scope workspace` overrides them for one
@@ -112,6 +113,38 @@ States: `automatic`, `ask`, `off`. Every step is automatic until you change it.
   `{"scope", "root", "steps": {step: {"state", "configured", "installed"}}}`.
 - `reset` brings every default back to automatic (global) or drops the project's overrides
   (workspace).
+
+## Actions
+
+```text
+outfitter actions status [--json] [--included DOLLARS]
+outfitter actions apply  [--threshold PERCENT] [--included DOLLARS] [--dry-run]
+```
+
+Workflows skip every job while a repository's variable `RUNNERS` is `off`, and a skipped job
+counts as passed, so merges rely on the local checks. These commands read GitHub Actions
+usage through `gh` and set that variable. They need `gh` signed in with the `user` scope
+(`gh auth refresh -h github.com -s user`); without them they exit 1 and name the fix.
+
+- `status` prints this month's usage (UTC) of the signed-in account: the percentage of the
+  included compute, the gross amount of the private repositories against it, and one line per
+  repository with its visibility and gross amount. The included compute is in dollars and
+  comes from the plan (free 12, pro 18); any other plan needs `--included`. Only private
+  repositories count, since standard runners are free in public ones; a repository counts by
+  its visibility today, and one that no longer exists counts. `--json` prints `{"login",
+  "plan", "included", "private_gross", "percent", "threshold", "repositories": [{"name",
+  "private", "gross"}], "runners_off"}`, where `runners_off` is what outfitter turned off.
+- `apply` at or above the threshold (default 95) sets `RUNNERS=off` on each private
+  repository the account owns among the equipped projects (read from each project's GitHub
+  `origin`) and records it in `actions.json`. Below it, a new month, it sets `RUNNERS=on`
+  again, only on the repositories it recorded; one turned off by hand stays off. It prints
+  each change and what it left alone and why (public, another account's, no GitHub remote,
+  already off). `--dry-run` changes nothing. Exit 1 when a change was refused.
+
+The session-start hook never waits on GitHub: for the `runners` workflow step it shows the
+last known figure and starts `outfitter actions refresh --state automatic|ask` in the
+background (a command the hook uses; you do not call it) when that figure is over six hours
+old. See [Hooks](how-it-works.md#hooks).
 
 ## Browser
 

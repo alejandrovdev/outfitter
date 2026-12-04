@@ -28,6 +28,7 @@ from . import (
     workflow,
     workspace,
 )
+from . import actions as gh_actions
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -149,6 +150,55 @@ def parser():
         description="Global: every default back to automatic. Workspace: drop the project's overrides.",
     )
     flow_scope(flow_reset)
+
+    quota = commands.add_parser(
+        "actions",
+        help="Read GitHub Actions usage and skip the runners near the plan's included amount.",
+        description="Workflows skip every job while the repository variable RUNNERS is off (a skipped job counts as "
+        "passed), so merges rely on the local checks. status reads this month's usage (UTC) of the account "
+        "signed in to gh; apply sets RUNNERS. Only the gross amount of private repositories counts against the "
+        "included compute: standard runners are free in public repositories. Needs gh signed in, with the user "
+        "scope (gh auth refresh -h github.com -s user). With the runners workflow step automatic, the "
+        "session-start hook starts apply in the background at most every 6 hours and shows the last known figure; "
+        "with ask it only reports.",
+    )
+    quota_actions = quota.add_subparsers(dest="action", metavar="<action>")
+    quota_status = quota_actions.add_parser(
+        "status",
+        help="Print this month's usage against the included compute.",
+        description="Print this month's Actions usage: the percentage of the included compute, the private "
+        "repositories' gross amount against it, and each repository with its visibility and gross amount. "
+        "Changes nothing. Exit 1 when gh is missing, not signed in or lacks the user scope.",
+    )
+    quota_status.add_argument("--json", action="store_true", help='print {"login", "plan", "included", "private_gross", "percent", "threshold", "repositories": [{"name", "private", "gross"}], "runners_off"}')
+    quota_status.add_argument(
+        "--included",
+        type=float,
+        metavar="DOLLARS",
+        help="the included compute in dollars (default by plan: free 12, pro 18; any other plan needs it)",
+    )
+    quota_apply = quota_actions.add_parser(
+        "apply",
+        help="Set RUNNERS: off at the threshold, back on below it.",
+        description="At or above the threshold, set RUNNERS=off on each private repository the signed-in account "
+        "owns among the equipped projects (read from their GitHub origin) and record it in "
+        "OUTFITTER_HOME/actions.json. Below it (a new month), set RUNNERS=on again, only on the repositories "
+        "outfitter recorded; one turned off by hand stays off. Public repositories and another account's are "
+        "left alone and said so.",
+    )
+    quota_apply.add_argument("--threshold", type=float, default=gh_actions.THRESHOLD, metavar="PERCENT", help="the percentage of the included compute at which the runners are skipped (default 95)")
+    quota_apply.add_argument("--included", type=float, metavar="DOLLARS", help="the included compute in dollars (default by plan: free 12, pro 18)")
+    quota_apply.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
+
+    quota_refresh = quota_actions.add_parser(
+        "refresh",
+        help="Used by the session-start hook, in the background; not called by hand.",
+        description="What the session-start hook starts in the background (the hook uses it; you do not call it): "
+        "check the usage and remember it in actions.json. With --state automatic it also runs apply, with ask it "
+        "only reads. Does nothing when another refresh is running or the last check is under 6 hours old. "
+        "Always exits 0.",
+    )
+    quota_refresh.add_argument("--state", choices=["automatic", "ask"], required=True, help="the runners step's state")
 
     check = commands.add_parser(
         "doctor",
@@ -415,6 +465,27 @@ def run_browser(args):
         return 1
 
 
+def run_actions(args):
+    where = paths.from_environment()
+    if args.action == "refresh":
+        gh_actions.refresh(where, args.state)
+        return 0
+    gh = gh_actions.Gh()
+    try:
+        if args.action == "status":
+            found = gh_actions.status(where, gh, args.included)
+            print(json.dumps(found, indent=2) if args.json else gh_actions.status_text(found))
+            return 0
+        done = gh_actions.apply(where, gh, args.threshold, args.dry_run, args.included)
+    except (gh_actions.ActionsError, installer.InstallerError) as error:
+        print(f"outfitter: {error}", file=sys.stderr)
+        return 1
+    print("\n".join(done["lines"]))
+    for failure in done["errors"]:
+        print(f"outfitter: could not set {gh_actions.VARIABLE} on {failure}", file=sys.stderr)
+    return 1 if done["errors"] else 0
+
+
 def run_workflow(args):
     where = paths.from_environment()
     emit_error = lambda text: print(text, file=sys.stderr)
@@ -586,6 +657,13 @@ def _main(argv=None):
                     commands.error(f"unknown state {args.state!r}: use one of {', '.join(workflow.STATES)}")
             if args.scope == "workspace" and not os.path.isdir(args.cwd):
                 commands.error(f"--cwd is not a folder: {args.cwd}")
+        if args.command == "actions":
+            if args.action is None:
+                commands.error("name an action: status or apply")
+            if args.action != "refresh" and args.included is not None and not args.included > 0:
+                commands.error("--included must be greater than zero")
+            if args.action == "apply" and not 0 < args.threshold <= 100:
+                commands.error("--threshold must be above 0 and at most 100")
         if args.command == "notify" and args.action is None:
             commands.error("name an action: send or status")
         if args.command == "secret":
@@ -623,6 +701,8 @@ def _main(argv=None):
         return hook.run(args.event, os.getcwd(), sys.stdin, emit_error=lambda text: print(text, file=sys.stderr))
     if args.command == "workflow":
         return run_workflow(args)
+    if args.command == "actions":
+        return run_actions(args)
     if args.command == "doctor":
         return run_doctor(args)
     if args.command == "browser":

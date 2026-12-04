@@ -433,3 +433,88 @@ class Linkable:
 
     def fail(self, verb, code):
         (self.folder / f"{self.name}.{verb}-exit").write_text(str(code))
+
+
+GH = textwrap.dedent(
+    """\
+    #!{python}
+    import json, os, sys, time
+    here = os.path.dirname(os.path.abspath(__file__))
+    state_file, calls_file = os.path.join(here, "gh.json"), os.path.join(here, "calls.jsonl")
+    state = json.load(open(state_file))
+    argv = sys.argv[1:]
+    with open(calls_file, "a") as log:
+        log.write(json.dumps({{"argv": argv}}) + "\\n")
+
+    def fail(text, code=1):
+        sys.stderr.write(text + "\\n")
+        sys.exit(code)
+
+    if not state.get("signed_in", True):
+        fail("To get started with GitHub CLI, please run:  gh auth login", 4)
+    if state.get("hang"):
+        time.sleep(30)
+    if argv[:1] == ["api"]:
+        path = argv[1].lstrip("/")
+        if path == "user":
+            print(json.dumps({{"login": state["login"], "plan": {{"name": state["plan"]}}}}))
+        elif path.startswith("user" + f"s/{{state['login']}}/settings/billing/usage"):
+            if not state.get("scope", True):
+                fail("gh: Not Found (HTTP 404)")
+            print(json.dumps({{"usageItems": state["usage"]}}))
+        elif path.startswith(f"repos/{{state['login']}}/"):
+            name = path.split("/")[2]
+            if name not in state["private"]:
+                fail("gh: Not Found (HTTP 404)")
+            print("true" if state["private"][name] else "false")
+        else:
+            fail("unexpected " + path)
+        sys.exit(0)
+    if argv[:2] in (["variable", "get"], ["variable", "set"]):
+        repo = argv[argv.index("--repo") + 1]
+        variables = state.setdefault("variables", {{}})
+        if argv[1] == "get":
+            if repo not in variables:
+                fail("variable RUNNERS was not found")
+            print(variables[repo])
+            sys.exit(0)
+        if repo in state.get("refuse", []):
+            fail("HTTP 403: Must have admin rights to Repository.")
+        variables[repo] = argv[argv.index("--body") + 1]
+        json.dump(state, open(state_file, "w"))
+        sys.exit(0)
+    fail("unexpected " + " ".join(argv))
+    """
+)
+
+
+class GitHub:
+    """A stand-in `gh`: answers from a fixture next to it, keeps the variables it is told to set, and
+    records every call."""
+
+    def __init__(self, folder, **fixture):
+        self.folder = Path(folder)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.executable = install_executable(self.folder, "gh", GH)
+        self.state = {"login": "owner1", "plan": "free", "usage": [], "private": {}, **fixture}
+        self.save()
+
+    def save(self):
+        (self.folder / "gh.json").write_text(json.dumps(self.state))
+
+    def load(self):
+        return json.loads((self.folder / "gh.json").read_text())
+
+    def set(self, **fixture):
+        self.state.update(fixture)
+        self.save()
+
+    def calls(self):
+        file = self.folder / "calls.jsonl"
+        return [json.loads(line)["argv"] for line in file.read_text().splitlines()] if file.exists() else []
+
+    def writes(self):
+        return [c for c in self.calls() if c[:2] == ["variable", "set"]]
+
+    def variables(self):
+        return self.load().get("variables", {})

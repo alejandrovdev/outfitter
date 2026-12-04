@@ -165,7 +165,7 @@ session, except the browser's turn, which refuses a second session's call.
 
 | Claude Code event | What it does |
 | --- | --- |
-| `SessionStart` | Prints one line, `Workflow: worktree automatic, commit automatic, ...`, then, when the project has an executable `scripts/doctor`, its report under the header `Project doctor report (scripts/doctor):`, at most 2,000 characters, with a 10-second limit. It is context for the session, not a gate. |
+| `SessionStart` | Prints one line, `Workflow: worktree automatic, commit automatic, ...`, then, when the project has an executable `scripts/doctor`, its report under the header `Project doctor report (scripts/doctor):`, at most 2,000 characters, with a 10-second limit. With the `runners` step on, the line also says how much of the plan's Actions usage was spent at the last background check (see [The runners rule](#the-runners-rule)). It is context for the session, not a gate. |
 | `PreToolUse` on `mcp__outfitter-browser__.*` | The first call of a session takes the browser's turn; a call from another session is refused (exit 2) with the reason. |
 | `Notification` | While this session holds the turn, one notice on this Mac per wait. |
 | `SessionEnd` | Frees the browser's turn. |
@@ -194,6 +194,19 @@ the project. A session learns them two ways: the session-start hook prints them 
 before the project doctor's report, and the skill runs `outfitter workflow show --scope
 workspace --json` in its first step. It does a step itself when it is `automatic`, asks first
 when it is `ask`, and skips it when it is `off`.
+
+## The runners rule
+
+Workflows skip every job while a repository's variable `RUNNERS` is `off`, and a skipped job
+counts as passed, so a merge then waits on the local checks alone. The `runners` workflow step
+turns that variable off on the private repositories of the signed-in account when this
+month's Actions usage reaches 95% of the plan's included compute, and back on in a new month,
+only where outfitter turned it off. With the step `automatic`, the session-start hook never waits on GitHub: it prints
+the last known figure from `actions.json` (or "Actions usage being checked" the first time)
+and, when that is more than six hours old, starts `outfitter actions refresh` in the
+background, which runs `apply` within a few seconds and remembers the result for the next
+session. With `ask` the refresh only reads, and the line tells the agent to ask first. If the
+usage cannot be read (no `gh`, no `user` scope, no network) a later line says so. See [Actions](commands.md#actions).
 
 ## signalbox and porchlight
 

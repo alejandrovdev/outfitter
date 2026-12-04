@@ -90,7 +90,8 @@ is touched until you run `outfitter install`.
 | Global install | The skill and the state folder, with a ledger of every file it owns | `outfitter install`, `sync`, `uninstall` |
 | Project install | The browser server, deny and ask rules, the session-start hook, links | `outfitter install --scope workspace` |
 | Doctor | A read-only check that prints the command that fixes each failure | `outfitter doctor` |
-| Workflow settings | Seven delivery steps, each automatic, ask or off | `outfitter workflow` |
+| Workflow settings | Eight delivery steps, each automatic, ask or off | `outfitter workflow` |
+| GitHub Actions credits | Skips the runners at 95% of the plan's included usage, so merges rely on the local checks | `outfitter actions` |
 | Dedicated browser | Chrome with its own profile and a DevTools port on localhost, one session at a time | `outfitter browser` |
 | Secrets | Page to Keychain, downloaded key files, typed values, `.env` export, run with keys | `outfitter secret` |
 | Probes | One read-only call per tool, recorded without its output | `outfitter probe` |

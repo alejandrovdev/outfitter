@@ -7,6 +7,8 @@ by one person's choices:
 
     {"defaults": {"commit": "ask"}, "projects": {"<main checkout>": {"merge": "off"}}}
 
+`runners` skips the GitHub Actions runners near the plan's included usage (see actions.py).
+
 `signalbox` and `porchlight` are steps too, but they apply only when those programs are installed
 (OUTFITTER_SIGNALBOX and OUTFITTER_PORCHLIGHT name them; else they are looked up on PATH); a program
 that is missing counts as `off`. This module also knows how to tell whether a project is linked in
@@ -23,7 +25,7 @@ import subprocess
 from . import paths as paths_module
 from .installer import InstallerError, write_atomic
 
-STEPS = ("worktree", "commit", "pull-request", "merge", "cleanup", "signalbox", "porchlight")
+STEPS = ("worktree", "commit", "pull-request", "merge", "cleanup", "signalbox", "porchlight", "runners")
 TOOLS = ("signalbox", "porchlight")
 STATES = ("automatic", "ask", "off")
 MEANING = {
@@ -34,6 +36,7 @@ MEANING = {
     "cleanup": "remove merged worktrees and branches, bring main up to date",
     "signalbox": "link the project in signalbox when it is installed",
     "porchlight": "link the project in porchlight when it is installed (it keeps one ready session per linked project)",
+    "runners": "skip the GitHub Actions runners at 95% of the plan's included usage, so merges rely on the local checks",
 }
 PROBE_TIMEOUT = 15
 TOOL_TIMEOUT = 120.0
@@ -123,9 +126,15 @@ def session_line(paths, root):
         # The lane merges only after the gate passes on the merged result; the sweep removes
         # only merged, clean worktrees and branches.
         through = {"merge": "signalbox merge <number>", "cleanup": "signalbox sweep"}
+    notes = {}
+    if found.get("runners", ("off",))[0] != "off":
+        from . import actions
+
+        notes["runners"] = actions.session_note(paths, found["runners"][0])
     parts = []
     for step, (state, _, _) in found.items():
         how = f" (through {through[step]})" if step in through and state != "off" else ""
+        how = f" ({notes[step]})" if step in notes else how
         parts.append(f"{step} {state}{how}")
     return "Workflow: " + ", ".join(parts)
 
