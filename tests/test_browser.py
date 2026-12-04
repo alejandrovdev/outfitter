@@ -9,20 +9,23 @@ import textwrap
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+from tests.stand_ins import LocalServer
 from tests.test_installer import Scratch
 
 STAND_IN = textwrap.dedent(
     """\
     #!{python}
-    import http.server, json, os, signal, sys, time
+    import http.server, json, os, signal, socketserver, sys, time
     args = sys.argv[1:]
     flag = lambda name: next(a.split("=", 1)[1] for a in args if a.startswith(name + "="))
     with open(os.environ["STAND_IN_LOG"], "a") as log:
         log.write(json.dumps({{"pid": os.getpid(), "argv": args}}) + "\\n")
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    if os.environ.get("STAND_IN_MODE") == "crash":
+        sys.exit(3)
     if os.environ.get("STAND_IN_MODE") == "silent":
         time.sleep(120)
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -33,7 +36,11 @@ STAND_IN = textwrap.dedent(
             self.wfile.write(body)
         def log_message(self, *a):
             pass
-    http.server.HTTPServer(("127.0.0.1", int(flag("--remote-debugging-port"))), Handler).serve_forever()
+    class Server(http.server.HTTPServer):
+        def server_bind(self):  # no getfqdn: it can hang on CI runners
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+    Server(("127.0.0.1", int(flag("--remote-debugging-port"))), Handler).serve_forever()
     """
 )
 
@@ -65,13 +72,16 @@ class Browser(Scratch):
         self.env.update(
             OUTFITTER_CHROME=str(self.chrome),
             OUTFITTER_CDP_PORT=str(self.port),
-            OUTFITTER_BROWSER_TIMEOUT="3",
+            OUTFITTER_BROWSER_TIMEOUT="15",
             STAND_IN_LOG=str(self.log),
         )
         self.addCleanup(self.kill_stand_ins)
         self.profile = self.state_dir / "chrome-profile"
 
     def kill_stand_ins(self):
+        chrome_log = self.state_dir / "logs" / "chrome.log"
+        if chrome_log.exists() and "Traceback" in chrome_log.read_text(errors="replace"):
+            sys.stderr.write(f"\n{self.id()}: the stand-in's output:\n{chrome_log.read_text(errors='replace')}\n")
         for run in self.launches():
             try:
                 os.kill(run["pid"], signal.SIGKILL)
@@ -109,7 +119,7 @@ class Browser(Scratch):
         return False
 
     def serve_port(self):
-        server = HTTPServer(("127.0.0.1", self.port), Answer)
+        server = LocalServer(("127.0.0.1", self.port), Answer)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -131,6 +141,16 @@ class NeedsInstall(Browser):
 
 
 class Start(Browser):
+    def test_a_browser_that_exits_before_answering_is_reported_with_its_code(self):
+        self.install()
+        self.env["STAND_IN_MODE"] = "crash"
+        result = self.run_cli("browser", "start")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        log = self.state_dir / "logs" / "chrome.log"
+        self.assertIn(f"Chrome exited with code 3 before answering; see {log}", result.stderr)
+        self.assertFalse((self.state_dir / "browser.json").exists())
+
     def test_start_launches_chrome_with_exactly_the_dedicated_flags(self):
         self.install()
         result = self.start("--owner", "session-a")

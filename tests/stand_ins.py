@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import socketserver
 import stat
 import struct
 import sys
@@ -55,6 +56,17 @@ OSASCRIPT = textwrap.dedent(
         log.write(json.dumps(sys.argv[1:]) + "\\n")
     """
 )
+
+
+class LocalServer(ThreadingHTTPServer):
+    """A threaded HTTP server on 127.0.0.1 that never looks up its own name.
+
+    HTTPServer.server_bind calls socket.getfqdn, a reverse lookup that can hang for tens
+    of seconds on CI runners."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def install_executable(folder, name, template):
@@ -140,7 +152,7 @@ class Telegram:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
@@ -370,7 +382,7 @@ class DevTools:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
