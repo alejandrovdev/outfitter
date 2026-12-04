@@ -328,6 +328,7 @@ class Workspace(Doctor):
     def equip(self, *, mcp=True, rules=RULES[:2], exclude=True, port=None):
         """A project as `outfitter install --scope workspace` leaves it, written by hand."""
         entry = {"rules": list(rules), "exclude": exclude, "hook": f"{self.command} hook session-start"}
+        entry["hooks"] = {e: f"{self.command} hook {e}" for e in ("pre-tool-use", "session-end", "notification")}
         config = mcp_json(self.state_dir, port or self.port)
         if mcp:
             entry["mcp"] = workspace.config_hash(config)
@@ -336,7 +337,12 @@ class Workspace(Doctor):
         settings = self.project / ".claude" / "settings.local.json"
         settings.parent.mkdir(exist_ok=True)
         hook = {"hooks": [{"type": "command", "command": entry["hook"], "timeout": 15}]}
-        settings.write_text(json.dumps({"permissions": {"deny": list(rules)}, "hooks": {"SessionStart": [hook]}}))
+        turn = {
+            name: [{"matcher": "mcp__outfitter-browser__.*", "hooks": [dict(hook["hooks"][0], command=entry["hooks"][e], timeout=5)]}
+                   if e == "pre-tool-use" else {"hooks": [dict(hook["hooks"][0], command=entry["hooks"][e], timeout=5 if e == "session-end" else 10)]}]
+            for name, e in (("PreToolUse", "pre-tool-use"), ("SessionEnd", "session-end"), ("Notification", "notification"))
+        }
+        settings.write_text(json.dumps({"permissions": {"deny": list(rules)}, "hooks": {"SessionStart": [hook], **turn}}))
         (self.project / ".git" / "info" / "exclude").write_text(".claude/settings.local.json\n" if exclude else "")
 
     def ws(self, *args):
@@ -360,7 +366,7 @@ class Workspace(Doctor):
         self.assertEqual(found["workflow"]["status"], "info")
         self.assertEqual(
             list(found),
-            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "exclude", "stack-record", "project-doctor", "workflow"],
+            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "pre-tool-use-hook", "session-end-hook", "notification-hook", "exclude", "stack-record", "project-doctor", "workflow"],
         )
         self.assertIn(self.root, found["project"]["detail"])
 
@@ -476,7 +482,7 @@ class Workspace(Doctor):
         self.equip()
         (self.project / ".claude" / "settings.local.json").write_text("{")
         _, found = self.ws()
-        self.assertEqual({k for k, v in found.items() if v["status"] == "fail"}, {"rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook"})
+        self.assertEqual({k for k, v in found.items() if v["status"] == "fail"}, {"rule:Read(./.env)", "rule:Read(./.env.*)", "session-hook", "pre-tool-use-hook", "session-end-hook", "notification-hook"})
 
     def test_a_missing_exclude_line_fails(self):
         self.install()

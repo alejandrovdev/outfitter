@@ -276,19 +276,24 @@ def _asks(rules, root):
     return out
 
 
-def _session_hook(root, recorded):
+def _hook(root, entry, event):
+    """The check of one hook entry: `session-hook` for SessionStart, `<event>-hook` for the others."""
+    label = "session-hook" if event == "session-start" else f"{event}-hook"
+    name = hook.EVENTS[event][0]
     path, settings, problem = workspace._read_settings(root)
     if problem:
-        return _fail("session-hook", f"{path} {problem}", PROJECT_FIX)
-    found = hook.present(settings or {}, hook.owned(recorded))
-    wanted = hook.entry()
+        return _fail(label, f"{path} {problem}", PROJECT_FIX)
+    found = hook.present(settings or {}, hook.owned(hook.recorded_command(entry, event), event), event)
+    wanted = hook.entry(event)
     if found == [wanted]:
-        return _ok("session-hook")
+        return _ok(label)
     if not found:
-        return _fail("session-hook", f"the SessionStart hook is not in {path}", PROJECT_FIX)
+        matcher = hook.MATCHERS.get(event)
+        suffix = f" with the matcher {matcher}" if matcher else ""
+        return _fail(label, f"the {name} hook is not in {path}{suffix}", PROJECT_FIX)
     return _fail(
-        "session-hook",
-        f"the SessionStart hook in {path} runs {found[0].get('command')}, not {wanted['command']}",
+        label,
+        f"the {name} hook in {path} runs {found[0].get('command')}, not {wanted['command']}",
         PROJECT_FIX,
     )
 
@@ -353,7 +358,7 @@ def _workspace(paths, cwd):
         out.append(_mcp(entry, root))
     out += _rules([r for r in entry.get("rules", []) if isinstance(r, str)], root)
     out += _asks([r for r in entry.get("asks", []) if isinstance(r, str)], root)
-    out.append(_session_hook(root, entry.get("hook")))
+    out += [_hook(root, entry, event) for event in hook.EVENTS]
     if entry.get("exclude"):
         out.append(_exclude(root))
     out.append(_stack_record(root, entry))

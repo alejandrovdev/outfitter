@@ -23,7 +23,14 @@ import time
 
 from . import paths as paths_module
 
-EVENTS = {"session-start": ("SessionStart", 15)}
+EVENTS = {
+    "session-start": ("SessionStart", 15),
+    "pre-tool-use": ("PreToolUse", 5),
+    "session-end": ("SessionEnd", 5),
+    "notification": ("Notification", 10),
+}
+MATCHERS = {"pre-tool-use": "mcp__outfitter-browser__.*"}  # the group's matcher, where the event has one
+TURN_EVENTS = ("pre-tool-use", "session-end", "notification")  # recorded in the ledger as `hooks`
 OURS = re.compile(r"outfitter'? hook (%s)$" % "|".join(EVENTS))
 DOCTOR = os.path.join("scripts", "doctor")
 HEADER = "Project doctor report (scripts/doctor):"
@@ -51,15 +58,32 @@ def entry(event="session-start"):
     return {"type": "command", "command": hook_command(event), "timeout": EVENTS[event][1]}
 
 
+def group(event="session-start"):
+    """The matcher group we write for the event."""
+    found = {"hooks": [entry(event)]}
+    if event in MATCHERS:
+        found = {"matcher": MATCHERS[event], **found}
+    return found
+
+
+def recorded_command(old, event="session-start"):
+    """The command the ledger entry `old` recorded for the event, or None."""
+    if event == "session-start":
+        found = old.get("hook")
+    else:
+        found = (old.get("hooks") if isinstance(old.get("hooks"), dict) else {}).get(event)
+    return found if isinstance(found, str) and found else None
+
+
 def lookalike(hook):
     """A command that looks like ours but may be someone else's (another path to an `outfitter`)."""
     command = hook.get("command") if isinstance(hook, dict) else None
     return isinstance(command, str) and OURS.search(command) is not None
 
 
-def owned(recorded=None):
+def owned(recorded=None, event="session-start"):
     """The commands outfitter owns: the one the ledger recorded and the one it would write now."""
-    return {hook_command(), *([recorded] if isinstance(recorded, str) and recorded else [])}
+    return {hook_command(event), *([recorded] if isinstance(recorded, str) and recorded else [])}
 
 
 def _is(hook, commands):
@@ -71,18 +95,22 @@ def _groups(settings, name):
     return groups if isinstance(groups, list) else []
 
 
-def _hooks_of(settings, name):
+def _hooks_of(settings, name, matcher=False):
+    """The hooks of an event; with `matcher` (a string or None) only those of groups with that matcher."""
     return [
         hook
         for group in _groups(settings, name)
         if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+        and (matcher is False or group.get("matcher") == matcher)
         for hook in group["hooks"]
     ]
 
 
-def present(settings, commands, event="session-start"):
-    """Our entries of the event in the settings object: those whose command is exactly one of `commands`."""
-    return [hook for hook in _hooks_of(settings, EVENTS[event][0]) if _is(hook, commands)]
+def present(settings, commands, event="session-start", any_matcher=False):
+    """Our entries of the event in the settings object: those whose command is exactly one of `commands`
+    and, unless `any_matcher`, that sit in a group with the matcher we write."""
+    matcher = False if any_matcher else MATCHERS.get(event)
+    return [hook for hook in _hooks_of(settings, EVENTS[event][0], matcher) if _is(hook, commands)]
 
 
 def foreign(settings, commands, event="session-start"):
@@ -107,7 +135,7 @@ def add(settings, commands, event="session-start"):
     """Put our entry in, replacing our other entries; keeps every other hook and key."""
     name = EVENTS[event][0]
     hooks = settings.setdefault("hooks", {})
-    hooks[name] = without_ours(hooks.get(name), commands) + [{"hooks": [entry(event)]}]
+    hooks[name] = without_ours(hooks.get(name), commands) + [group(event)]
 
 
 def remove(settings, commands, event="session-start"):
@@ -209,22 +237,67 @@ def _bounded_stdin(stdin):
         return None
 
 
-def run(event, cwd, stdin=None, emit=print):
-    """Always 0: a hook must never fail or block a session."""
+def _event_json(stdin):
+    """The hook's JSON object, or {} when there is none or it is not one."""
+    text = _bounded_stdin(stdin) if stdin is not None else None
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _session(data):
+    session = data.get("session_id")
+    return session if isinstance(session, str) and session else None
+
+
+NOTICE_WINDOW = 60  # seconds: one notice per wait, repeats inside it are skipped
+NOTICE = "Claude is waiting for you"
+
+
+def _turn(event, paths, data, emit_error):
+    """pre-tool-use, session-end and notification. The exit code: 2 only for a refused browser call."""
+    from . import browser
+
+    session = _session(data)
+    if session is None:
+        return 0
+    if event == "pre-tool-use":
+        held = browser.take_turn(paths, session)
+        if held is None:
+            return 0
+        emit_error(
+            f"outfitter: the dedicated browser is in use by Claude Code session {held['session']} "
+            f"since {held.get('since', 'an unknown time')}; it frees when that session ends, "
+            "or with outfitter browser stop"
+        )
+        return 2
+    if event == "session-end":
+        browser.free_turn(paths, session)
+    elif browser.claim_notice(paths, session, NOTICE_WINDOW):
+        from . import notify
+
+        message = data.get("message")
+        notify.local_notice(message if isinstance(message, str) and message.strip() else NOTICE, [])
+    return 0
+
+
+def run(event, cwd, stdin=None, emit=print, emit_error=print):
+    """0 for everything, a hook must never fail or block a session; the one exception is 2 for a call to the
+    dedicated browser while another session holds its turn."""
     try:
         if event not in EVENTS:
             return 0
-        root = _equipped(paths_module.from_environment(), cwd)
+        paths = paths_module.from_environment()
+        root = _equipped(paths, cwd)
         if root is None:
             return 0
-        if stdin is not None:
-            text = _bounded_stdin(stdin)  # context for later events; never required
-            if text:
-                try:
-                    json.loads(text)
-                except ValueError:
-                    pass
-        paths = paths_module.from_environment()
+        if event != "session-start":
+            return _turn(event, paths, _event_json(stdin), emit_error)
+        _event_json(stdin)  # context for later events; never required
         try:
             from .workflow import session_line
 

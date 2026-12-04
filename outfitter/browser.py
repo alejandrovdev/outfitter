@@ -6,6 +6,7 @@ signalled after its command line proves it is ours (it carries our `--user-data-
 the system reused is never touched.
 """
 
+import fcntl
 import json
 import os
 import signal
@@ -66,6 +67,67 @@ def read_record(paths):
     if not isinstance(record, dict) or not isinstance(record.get("pid"), int):
         return None
     return record
+
+
+def _locked_update(paths, change):
+    """Run `change(record)` on the recorded browser under a lock; it returns (new record or None, result).
+    A new record is written atomically. None when nothing valid is recorded or the browser's process is gone."""
+    try:
+        with open(paths.browser_record + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            record = read_record(paths)
+            if record is None or not _alive(record["pid"]):
+                return None
+            new, result = change(record)
+            if new is not None:
+                write_atomic(paths.browser_record, (json.dumps(new, indent=2) + "\n").encode(), 0o600)
+            return result
+    except OSError:
+        return None
+
+
+def take_turn(paths, session):
+    """Give the browser's turn to `session` when nobody holds it (or it does already). Returns None when it
+    may go on, else the holder (`{"session", "since"}`). Guidance between sessions, not a boundary."""
+
+    def change(record):
+        held = record.get("turn")
+        if isinstance(held, dict) and isinstance(held.get("session"), str) and held["session"]:
+            if held["session"] == session:
+                return None, None
+            return None, held
+        since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return dict(record, turn={"session": session, "since": since}), None
+
+    return _locked_update(paths, change)
+
+
+def free_turn(paths, session):
+    """Free the turn when `session` holds it."""
+
+    def change(record):
+        held = record.get("turn")
+        if isinstance(held, dict) and held.get("session") == session:
+            return {k: v for k, v in record.items() if k != "turn"}, None
+        return None, None
+
+    _locked_update(paths, change)
+
+
+def claim_notice(paths, session, window):
+    """True, and remembered, when `session` holds the turn and was not noticed in the last `window` seconds."""
+
+    def change(record):
+        held = record.get("turn")
+        if not (isinstance(held, dict) and held.get("session") == session):
+            return None, False
+        last = held.get("noticed")
+        now = time.time()
+        if isinstance(last, (int, float)) and 0 <= now - last < window:
+            return None, False
+        return dict(record, turn=dict(held, noticed=now)), True
+
+    return bool(_locked_update(paths, change))
 
 
 def _clear(paths):
@@ -140,7 +202,8 @@ def _launch(paths, port):
 
 
 def start(paths, owner=None, *, emit=print, emit_error=print):
-    """Launch the dedicated browser. Returns the exit code."""
+    """Launch the dedicated browser. Returns the exit code. The owner is whoever the caller names; the
+    command line names the project when `--owner` is not given."""
     if not _require_install(paths, emit_error):
         return 1
     owner = owner or DEFAULT_OWNER
