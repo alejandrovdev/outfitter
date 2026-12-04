@@ -276,6 +276,15 @@ def _exclude(root):
     return _fail("exclude", f"{workspace.SETTINGS} is not in {exclude or '.git/info/exclude'}", PROJECT_FIX)
 
 
+def _stack_record(root, entry):
+    state, _, detail = workspace.stack_state(root, entry.get("stack"))
+    if state == "none":
+        return _check("stack-record", "info", detail)
+    if state == "linked":
+        return _ok("stack-record", detail)
+    return _fail("stack-record", f"{workspace.STACK_RECORD} is not linked: {detail}", PROJECT_FIX)
+
+
 def _workspace(paths, cwd):
     root = workspace.project_root(cwd)
     state, first = _state(paths)
@@ -294,6 +303,7 @@ def _workspace(paths, cwd):
     out += _rules([r for r in entry.get("rules", []) if isinstance(r, str)], root)
     if entry.get("exclude"):
         out.append(_exclude(root))
+    out.append(_stack_record(root, entry))
     return out
 
 

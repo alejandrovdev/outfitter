@@ -363,9 +363,36 @@ class Workspace(Doctor):
         self.equip()
         result, found = self.ws()
         self.assertEqual(result.returncode, 0, found)
-        self.assertEqual({item["status"] for item in found.values()}, {"ok"})
-        self.assertEqual(list(found), ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "exclude"])
+        self.assertEqual({item["status"] for item in found.values()} - {"ok"}, {"info"})
+        self.assertEqual(found["stack-record"]["status"], "info")
+        self.assertEqual(
+            list(found),
+            ["global-install", "project", "mcp", "rule:Read(./.env)", "rule:Read(./.env.*)", "exclude", "stack-record"],
+        )
         self.assertIn(self.root, found["project"]["detail"])
+
+    def ws_run_install(self):
+        return self.run_cli("install", "--scope", "workspace", "--cwd", str(self.project), "--yes")
+
+    def test_stack_record_states(self):
+        self.install()
+        self.equip()
+        stack = self.project / "TECH_STACK.md"
+        stack.write_text("# Tech stack\n")
+        fix = "outfitter install --scope workspace --yes"
+        self.only_ws_failure("stack-record", fix)
+        self.assertEqual(self.ws_run_install().returncode, 0)
+        result, found = self.ws()
+        self.assertEqual(result.returncode, 0, found)
+        self.assertEqual(found["stack-record"]["status"], "ok")
+        agents = self.project / "AGENTS.md"
+        agents.write_text(agents.read_text().replace("Read it", "Skim it"))  # an edited block is not linked
+        self.only_ws_failure("stack-record", fix)
+        agents.write_text("<!-- outfitter:stack -->\nmine\n<!-- /outfitter:stack -->\n")  # foreign markers
+        self.only_ws_failure("stack-record", fix)
+        stack.unlink()
+        result, found = self.ws()
+        self.assertEqual((result.returncode, found["stack-record"]["status"]), (0, "info"))
 
     def test_workspace_scope_runs_no_global_check(self):
         self.install()

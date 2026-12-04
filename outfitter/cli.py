@@ -49,7 +49,12 @@ def parser():
         sub.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
         sub.add_argument("--yes", action="store_true", help="do not ask for confirmation")
 
-    command("install", "Install outfitter's skill and state, or equip one project.", scope=True)
+    command(
+        "install",
+        "Install outfitter's skill and state, or equip one project "
+        "(the project install also links TECH_STACK.md in the agent instructions when the project has one).",
+        scope=True,
+    )
     command("sync", "Refresh the installed files after an upgrade.")
     command("uninstall", "Remove what outfitter installed.", purge=True, scope=True)
 

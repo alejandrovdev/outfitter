@@ -134,6 +134,16 @@ class ContentTests(unittest.TestCase):
         # deleting data always stops (S5), so the skill asks first.
         self.assertRegex(self.lower, r"other failed check[^.]*ask")
 
+    def test_the_stack_record_step_and_its_template(self):
+        template = SKILL_DIR / "templates" / "TECH_STACK.md"
+        self.assertTrue(template.is_file())
+        self.assertIn("templates/TECH_STACK.md", self.text)
+        decision = self.text.index("Show the table, then stop and wait")
+        record = self.text.index("TECH_STACK.md")
+        self.assertLess(decision, record)
+        self.assertLess(record, self.text.index("outfitter browser start"))
+        self.assertGreater(self.text.count("outfitter doctor --scope workspace --json"), 1)
+
     def test_secret_run_before_export(self):
         self.assertLess(
             self.text.index("outfitter secret run"), self.text.index("outfitter secret export")
