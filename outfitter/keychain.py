@@ -66,6 +66,14 @@ def read(service, account):
     return done.stdout.rstrip("\n")
 
 
+def exists(service, account):
+    """True when the item exists. Never asks for the value (no -w) and discards security's output."""
+    validate_name(service, "the service")
+    validate_name(account, "the account")
+    done = _run(["find-generic-password", "-s", service, "-a", account])
+    return done.returncode == 0
+
+
 def delete(service, account):
     """Delete the item. True if one was deleted; a missing item is not an error."""
     try:

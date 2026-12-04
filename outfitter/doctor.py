@@ -316,6 +316,15 @@ def _stack_record(root, entry):
     return _fail("stack-record", f"{workspace.STACK_RECORD} is not linked: {detail}", PROJECT_FIX)
 
 
+def _project_doctor(root):
+    script = os.path.join(root, "scripts", "doctor")
+    if not os.path.isfile(script):
+        return _check("project-doctor", "info", "scripts/doctor is not in the project")
+    if os.access(script, os.X_OK):
+        return _ok("project-doctor", "scripts/doctor")
+    return _fail("project-doctor", "scripts/doctor is not executable", "chmod +x scripts/doctor")
+
+
 def _workspace(paths, cwd):
     root = workspace.project_root(cwd)
     state, first = _state(paths)
@@ -337,6 +346,7 @@ def _workspace(paths, cwd):
     if entry.get("exclude"):
         out.append(_exclude(root))
     out.append(_stack_record(root, entry))
+    out.append(_project_doctor(root))
     return out
 
 

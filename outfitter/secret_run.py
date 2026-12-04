@@ -94,6 +94,39 @@ def parse_bindings(specs):
     return bindings
 
 
+def parse_items(items):
+    """`<service>/<account>` to [(service, account)]; RunError names the malformed item."""
+    parsed = []
+    for item in items:
+        service, slash, account = item.partition("/")
+        if not slash:
+            raise RunError(f"the item must look like <service>/<account>: {item}")
+        try:
+            keychain.validate_name(service, "the service")
+            keychain.validate_name(account, "the account")
+        except keychain.KeychainError as error:
+            raise RunError(f"bad Keychain item {item}: {error}") from None
+        parsed.append((service, account))
+    return parsed
+
+
+def check(items, emit_error):
+    """Exit 0 when every item exists, 1 naming the missing ones, 2 for a malformed item. No value is read."""
+    try:
+        parsed = parse_items(items)
+    except RunError as error:
+        emit_error(f"outfitter: {error}")
+        return 2
+    try:
+        missing = [f"{s}/{a}" for s, a in parsed if not keychain.exists(s, a)]
+    except keychain.KeychainError as error:
+        emit_error(f"outfitter: {error}")
+        return 1
+    for item in missing:
+        emit_error(f"outfitter: missing from the Keychain: {item}")
+    return 1 if missing else 0
+
+
 def _pump(stream, sink, masker):
     """Copy a child's stream to the sink, masked. When the sink is gone (its reader closed), stop
     reading and close our end, so the child's next write fails the way it would in a shell pipeline."""

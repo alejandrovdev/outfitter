@@ -58,7 +58,19 @@ tool, call it and then run `outfitter probe record --name <tool> --result ok|fai
 result is kept, never the output, so the file can be committed with `TECH_STACK.md`. Check
 `outfitter probe list`: never recommend a tool whose probe is not `ok`.
 
-## 7. The browser
+## 7. Doctor, bootstrap and verification skill for the project
+
+After the tools are proven, adapt the three templates (next to this file) to the chosen stack
+and write them into the project: `templates/project/doctor` as `scripts/doctor` and
+`templates/project/bootstrap` as `scripts/bootstrap`, both made executable, and
+`templates/project/verify-SKILL.md` as `.claude/skills/verify/SKILL.md`. Fill every `ADAPT` comment; delete the checks the stack
+does not need. The doctor never reads a `.env`: it checks a required key by name with
+`outfitter secret check <service>/<account>`. List in `.worktreeinclude` the ignored files a
+fresh worktree needs (for example `.env`). Then run `outfitter doctor --scope workspace --json`
+again and its equip fix; the project install registers the session-start hook that runs
+`scripts/doctor`.
+
+## 8. The browser
 
 - Use only the dedicated profile: `outfitter browser start --owner <the project>`. Its tools
   carry the prefix `mcp__outfitter-browser__`.
@@ -66,10 +78,10 @@ result is kept, never the output, so the file can be committed with `TECH_STACK.
   steps.
 - Never pass `filename` to its screenshot or snapshot tools: it writes into the project.
 - Never click a page's "reveal" through the browser tools: a revealed key would enter the
-  conversation. Use the key commands in step 9.
+  conversation. Use the key commands in step 10.
 - When the browser steps are done, free it: `outfitter browser stop --owner <the project>`.
 
-## 8. What is the person's
+## 9. What is the person's
 
 Hand these over, never do them: account sign-ups, logins, two-factor codes, CAPTCHAs and
 identity checks (never try to evade them), accepting terms or contracts, payments, sensitive
@@ -90,7 +102,7 @@ Ask explicitly each time and never proceed without a yes:
 - granting authorizations (OAuth consents, permission or role changes)
 - publishing (making a repository, an app or a page public)
 
-## 9. Keys never go through the conversation
+## 10. Keys never go through the conversation
 
 In this order:
 
@@ -102,7 +114,7 @@ In this order:
 To give a command its keys, use `outfitter secret run` first. Use `outfitter secret export`
 to a `.env` only when a tool must read a file.
 
-## 10. Report
+## 11. Report
 
 At the end, say what changed: what was installed, created or configured, and what is still
 the person's.
