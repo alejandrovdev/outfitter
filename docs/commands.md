@@ -142,7 +142,7 @@ outfitter secret capture  --service S --account A --selector CSS [--click CSS] [
                           [--timeout SECONDS] [--env PATH --key KEY]
 outfitter secret download --click CSS --to PATH [--url TEXT] [--timeout SECONDS]
 outfitter secret export   --service S --account A --env PATH --key KEY
-outfitter secret run      [--env NAME=<service>/<account> ...] -- <command> [args]
+outfitter secret run      --env NAME=<service>/<account> [--env ...] -- <command> [args]
 outfitter secret check    <service>/<account> [...]
 ```
 
@@ -168,7 +168,7 @@ refuses values with `"`, `\`, a carriage return, a line feed or a NUL byte.
 ## Probes
 
 ```text
-outfitter probe run    [--name TOOL] [--timeout SECONDS] [--cwd FOLDER] -- <command> [args]
+outfitter probe run    --name TOOL [--timeout SECONDS] [--cwd FOLDER] -- <command> [args]
 outfitter probe record --name TOOL --result {ok,fail} [--note TEXT] [--cwd FOLDER]
 outfitter probe list   [--cwd FOLDER] [--json]
 ```
@@ -203,9 +203,10 @@ outfitter notify status
 outfitter hook <event>
 ```
 
-What Claude Code runs; you do not call it. It always exits 0 and prints nothing outside an
-equipped project, for an unknown event, or on any failure. See
-[Hooks](how-it-works.md#hooks).
+What Claude Code runs; you do not call it. The events are `session-start`, `pre-tool-use`,
+`session-end` and `notification`. It exits 0 and prints nothing outside an equipped project,
+for an unknown event, or on any failure. The one exception is `pre-tool-use`, which exits 2
+when another session holds the browser's turn. See [Hooks](how-it-works.md#hooks).
 
 ## Uninstall
 
