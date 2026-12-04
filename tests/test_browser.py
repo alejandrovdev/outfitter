@@ -9,15 +9,16 @@ import textwrap
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+from tests.stand_ins import LocalServer
 from tests.test_installer import Scratch
 
 STAND_IN = textwrap.dedent(
     """\
     #!{python}
-    import http.server, json, os, signal, sys, time
+    import http.server, json, os, signal, socketserver, sys, time
     args = sys.argv[1:]
     flag = lambda name: next(a.split("=", 1)[1] for a in args if a.startswith(name + "="))
     with open(os.environ["STAND_IN_LOG"], "a") as log:
@@ -35,7 +36,11 @@ STAND_IN = textwrap.dedent(
             self.wfile.write(body)
         def log_message(self, *a):
             pass
-    http.server.HTTPServer(("127.0.0.1", int(flag("--remote-debugging-port"))), Handler).serve_forever()
+    class Server(http.server.HTTPServer):
+        def server_bind(self):  # no getfqdn: it can hang on CI runners
+            socketserver.TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
+    Server(("127.0.0.1", int(flag("--remote-debugging-port"))), Handler).serve_forever()
     """
 )
 
@@ -114,7 +119,7 @@ class Browser(Scratch):
         return False
 
     def serve_port(self):
-        server = HTTPServer(("127.0.0.1", self.port), Answer)
+        server = LocalServer(("127.0.0.1", self.port), Answer)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
