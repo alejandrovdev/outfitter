@@ -10,7 +10,7 @@ import getpass
 import os
 import sys
 
-from . import __version__, browser, doctor, installer, notify, paths, probe, secret_run, secrets, workspace
+from . import __version__, browser, doctor, hook, installer, notify, paths, probe, secret_run, secrets, workspace
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -52,11 +52,27 @@ def parser():
     command(
         "install",
         "Install outfitter's skill and state, or equip one project "
-        "(the project install also links TECH_STACK.md in the agent instructions when the project has one).",
+        "(the project install also links TECH_STACK.md in the agent instructions when the project has one, "
+        "adds ask rules for the actions that always stop and a SessionStart hook that shows the project's "
+        "doctor report; the ask rules prompt in every permission mode, bypassPermissions included).",
         scope=True,
     )
-    command("sync", "Refresh the installed files after an upgrade.")
+    command(
+        "sync",
+        "Refresh the installed files after an upgrade; with --scope workspace, one project's server, rules and "
+        "hook (the same as running the project install again).",
+        scope=True,
+    )
     command("uninstall", "Remove what outfitter installed.", purge=True, scope=True)
+
+    session = commands.add_parser(
+        "hook",
+        description="What Claude Code's SessionStart hook runs (reads the hook's JSON on stdin, if any). In an "
+        "equipped project that has an executable scripts/doctor it prints that doctor's output (at most 2,000 "
+        "characters, one header line first; time limit 10 seconds, OUTFITTER_HOOK_TIMEOUT overrides) as "
+        "context for the session, never as a gate. Anything else, an unknown event or a failure: no output, exit 0.",
+    )
+    session.add_argument("event", nargs="?", default="", help="the event: session-start")
 
     check = commands.add_parser(
         "doctor",
@@ -374,7 +390,7 @@ def run_installer(args):
     )
     try:
         if scope == "workspace":
-            run = workspace.uninstall if args.command == "uninstall" else workspace.install
+            run = workspace.uninstall if args.command == "uninstall" else workspace.install  # sync = install again
             return run(where, args.cwd, **options)
         if args.command == "uninstall":
             return installer.uninstall(where, purge=args.purge, **options)
@@ -422,6 +438,8 @@ def main(argv=None):
                 commands.error(f"--cwd is not a folder: {args.cwd}")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
+    if args.command == "hook":
+        return hook.run(args.event, os.getcwd(), sys.stdin)
     if args.command == "doctor":
         return run_doctor(args)
     if args.command == "browser":
