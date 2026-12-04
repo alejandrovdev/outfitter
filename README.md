@@ -8,9 +8,11 @@ the stack finds the MCP servers, skills, CLIs and APIs that let the agent do the
 on its own. Before a step that needs the browser or the computer it asks first, says which it
 will use, and hands you only logins, sensitive data and what must carry your signature.
 
-> **Status: 0.1.0, the first release.** While the version is 0.x, a minor release may change
+> **Status: 0.2.0.** While the version is 0.x, a minor release may change
 > commands or the files outfitter writes; the [changelog](CHANGELOG.md) says what each release
 > brings.
+
+![outfitter install on a terminal: the backpack with its headlamp, the steps, the workflow of eight steps with merge set to ask, and the keys](docs/images/screens.png)
 
 ## The problem it solves
 
@@ -53,8 +55,9 @@ is touched until you run `outfitter install`.
 
 ## Quick start
 
-1. Install outfitter's skill and state once. With a terminal it shows the workflow
-   checklist, every step automatic; `--yes` accepts the defaults:
+1. Install outfitter's skill and state once. With a terminal it asks through screens: the
+   prerequisites, the workflow (every step automatic; Space cycles a step through automatic,
+   ask and off) and a confirmation. `--yes` accepts the defaults:
 
    ```sh
    outfitter install
