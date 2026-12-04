@@ -21,9 +21,10 @@ from . import paths as paths_module
 MIN_CLAUDE = (2, 1, 211)
 MIN_NODE = 20
 PREFIX = "mcp__outfitter-browser__"
-INSTALL = "outfitter install"
-SYNC = "outfitter sync"
-PROJECT_FIX = "outfitter install --scope workspace"
+# Fix commands carry --yes: an agent runs them from a shell with no terminal to confirm.
+INSTALL = "outfitter install --yes"
+SYNC = "outfitter sync --yes"
+PROJECT_FIX = "outfitter install --scope workspace --yes"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 

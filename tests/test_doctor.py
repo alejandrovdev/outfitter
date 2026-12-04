@@ -131,30 +131,30 @@ class Global(Doctor):
         self.assertEqual(result.returncode, 1)
 
     def test_not_installed(self):
-        found = self.only_failure("state", "outfitter install")
+        found = self.only_failure("state", "outfitter install --yes")
         self.assertIn("not installed", found["detail"])
 
     def test_an_unreadable_state_file_fails(self):
         self.install()
         (self.state_dir / "state.json").write_text("{")
-        self.only_failure("state", "outfitter install")
+        self.only_failure("state", "outfitter install --yes")
 
     def test_a_changed_or_missing_ledger_file_fails_with_sync(self):
         self.install()
         target = self.skill / "SKILL.md"
         original = target.read_bytes()
         target.write_bytes(original + b"edit")
-        found = self.only_failure("ledger", "outfitter sync")
+        found = self.only_failure("ledger", "outfitter sync --yes")
         self.assertIn("SKILL.md", found["detail"])
         target.unlink()
-        self.only_failure("ledger", "outfitter sync")
+        self.only_failure("ledger", "outfitter sync --yes")
 
     def test_a_different_installed_version_fails_with_sync(self):
         self.install()
         state = self.state()
         state["version"] = "0.0.1"
         (self.state_dir / "state.json").write_text(json.dumps(state))
-        found = self.only_failure("version", "outfitter sync")
+        found = self.only_failure("version", "outfitter sync --yes")
         self.assertIn("0.0.1", found["detail"])
 
     def test_claude_must_be_2_1_211_or_newer(self):
@@ -350,7 +350,7 @@ class Workspace(Doctor):
     def ws(self, *args):
         return self.checks("--scope", "workspace", "--cwd", str(self.project), *args)
 
-    def only_ws_failure(self, name, fix="outfitter install --scope workspace"):
+    def only_ws_failure(self, name, fix="outfitter install --scope workspace --yes"):
         result, found = self.ws()
         failed = {key for key, item in found.items() if item["status"] == "fail"}
         self.assertEqual(failed, {name}, found)
@@ -375,7 +375,7 @@ class Workspace(Doctor):
         self.assertEqual(result.returncode, 0)
 
     def test_the_global_install_is_required(self):
-        found = self.only_ws_failure("global-install", "outfitter install")
+        found = self.only_ws_failure("global-install", "outfitter install --yes")
         self.assertIn("not installed", found["detail"])
 
     def test_a_project_with_no_ledger_entry_fails(self):
