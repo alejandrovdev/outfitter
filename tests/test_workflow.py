@@ -135,61 +135,34 @@ class SetAndReset(Settings):
         self.assertEqual((self.state_dir / "workflow.json").read_text(), "{nope")
 
 
-class Checklist(unittest.TestCase):
-    def run_it(self, answers, states=None):
-        lines = iter(answers)
-        shown = []
-
-        def read():
-            try:
-                return next(lines)
-            except StopIteration:
-                raise EOFError
-
-        return workflow.checklist(dict(states or workflow.defaults()), read, shown.append), shown
-
-    def test_enter_keeps_every_step_automatic(self):
-        result, shown = self.run_it([""])
-        self.assertEqual(result, dict.fromkeys(STEPS, "automatic"))
-        self.assertTrue(any("worktree" in line and "[x]" in line for line in shown))
-
-    def test_a_number_cycles_that_steps_state(self):
-        result, _ = self.run_it(["2", "", ])
-        self.assertEqual(result["commit"], "ask")
-        result, _ = self.run_it(["2", "2", ""])
-        self.assertEqual(result["commit"], "off")
-        result, _ = self.run_it(["2", "2", "2", ""])
-        self.assertEqual(result["commit"], "automatic")
-
-    def test_an_off_step_is_unchecked(self):
-        _, shown = self.run_it(["1", "1", ""])
-        self.assertTrue(any("worktree" in line and "[ ]" in line for line in shown))
-
-    def test_other_input_is_ignored_and_the_end_of_input_keeps_the_choices(self):
-        result, _ = self.run_it(["x", "9", "0", "7"])
-        self.assertEqual(result["porchlight"], "ask")
-        self.assertEqual(result["worktree"], "automatic")
-
-
 class Configure(Settings):
     def paths(self):
         return paths_module.Paths(home=str(self.state_dir), skills=str(self.skills), assets="")
 
-    def test_a_terminal_install_shows_the_checklist_and_saves_the_choices(self):
+    def test_the_defaults_are_written_when_the_file_is_missing_only(self):
         self.state_dir.mkdir(parents=True)
-        answers = iter(["3", ""])
-        workflow.configure(self.paths(), True, lambda: next(answers), lambda text: None)
-        self.assertEqual(self.file()["defaults"]["pull-request"], "ask")
-
-    def test_without_a_terminal_the_defaults_are_written_when_the_file_is_missing_only(self):
-        self.state_dir.mkdir(parents=True)
-        workflow.configure(self.paths(), False, None, lambda text: None)
+        workflow.ensure_defaults(self.paths())
         self.assertEqual(self.file()["defaults"], dict.fromkeys(STEPS, "automatic"))
         saved = self.file()
         saved["defaults"]["cleanup"] = "off"
         (self.state_dir / "workflow.json").write_text(json.dumps(saved))
-        workflow.configure(self.paths(), False, None, lambda text: None)
+        workflow.ensure_defaults(self.paths())
         self.assertEqual(self.file()["defaults"]["cleanup"], "off")
+
+    def test_saved_defaults_replace_the_defaults_and_keep_the_projects(self):
+        self.state_dir.mkdir(parents=True)
+        workflow.save_overrides(self.paths(), "/a/project", {"merge": "off"})
+        workflow.save_defaults(self.paths(), {**dict.fromkeys(STEPS, "automatic"), "commit": "ask"})
+        self.assertEqual(self.file()["defaults"]["commit"], "ask")
+        self.assertEqual(self.file()["projects"], {"/a/project": {"merge": "off"}})
+
+    def test_saved_overrides_add_to_the_projects_and_nothing_to_save_writes_nothing(self):
+        self.state_dir.mkdir(parents=True)
+        workflow.save_overrides(self.paths(), "/a/project", {})
+        self.assertFalse((self.state_dir / "workflow.json").exists())
+        workflow.save_overrides(self.paths(), "/a/project", {"merge": "off"})
+        workflow.save_overrides(self.paths(), "/a/project", {"commit": "ask"})
+        self.assertEqual(self.file()["projects"], {"/a/project": {"merge": "off", "commit": "ask"}})
 
     def test_the_global_install_with_yes_writes_the_defaults_and_keeps_later_choices(self):
         self.install_global()

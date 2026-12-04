@@ -11,7 +11,23 @@ import json
 import os
 import sys
 
-from . import __version__, browser, doctor, hook, installer, notify, paths, probe, secret_run, secrets, workflow, workspace
+from . import (
+    __version__,
+    answers,
+    browser,
+    doctor,
+    hook,
+    installer,
+    notify,
+    paths,
+    probe,
+    screens,
+    secret_run,
+    secrets,
+    ui,
+    workflow,
+    workspace,
+)
 
 BOOT = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
@@ -49,18 +65,33 @@ def parser():
             )
         sub.add_argument("--dry-run", action="store_true", help="show what would change and change nothing")
         sub.add_argument("--yes", action="store_true", help="do not ask for confirmation")
+        return sub
 
-    command(
+    install = command(
         "install",
         "Install outfitter's skill and state, or equip one project "
         "(the project install also links TECH_STACK.md in the agent instructions when the project has one, "
         "adds ask rules for the actions that always stop and a SessionStart hook that shows the project's "
         "doctor report; the ask rules prompt in every permission mode, bypassPermissions included). "
-        "The global install also sets the workflow (see outfitter workflow --help): with a terminal it shows "
-        "a checklist of the steps, with --yes it writes the defaults when none are saved. The project install, "
+        "The global install also sets the workflow (see outfitter workflow --help). On a terminal both installs "
+        "ask through screens: the global install shows the prerequisites, the workflow checklist (Space cycles a "
+        "step through automatic, ask and off) and a confirmation; the project install shows its plan, the "
+        "workflow settings for the project and a confirmation. Each screen can be answered with a flag instead "
+        "(--workflow answers the workflow screen), --yes takes every starting value and confirms, and without a "
+        "terminal --yes is required. Asking changes nothing: the install acts only after the confirmation; "
+        "quitting or answering no changes nothing and exits 1. With --yes the global install writes the "
+        "defaults when none are saved. The project install, "
         "with the signalbox or porchlight step automatic and that program installed, links the project with "
         "its `init <folder> --yes` and records it; the project uninstall unlinks only what outfitter linked.",
         scope=True,
+    )
+    install.add_argument(
+        "--workflow",
+        action="append",
+        metavar="STEP=STATE",
+        help="set a workflow step (repeatable), answering the workflow screen: STEP is one of "
+        + ", ".join(workflow.STEPS)
+        + "; STATE is automatic, ask or off. Global: the defaults; with --scope workspace: this project's overrides",
     )
     command(
         "sync",
@@ -420,8 +451,69 @@ def ask():
     return input("Proceed? [Y/n] ").strip().lower() in ("", "y", "yes")
 
 
+def interactive():
+    """Whether a person can answer: standard input is a terminal."""
+    return sys.stdin.isatty()
+
+
+def console():
+    """Where the install screens are asked."""
+    return ui.Console()
+
+
+def capture(run):
+    """The lines a dry run of an install says, which change nothing: what the screens show."""
+    lines = []
+    run(lines.append, lines.append)
+    return [line for line in lines if not line.startswith("Dry run:")]
+
+
+def run_screens(args, where, scope):
+    """The install through its screens (or `--yes` and the flags): asked first, applied after the
+    confirmation, so asking changes nothing. Returns the exit code."""
+    flags = args.workflow_flags
+    yes = args.yes
+    root = workspace.project_root(args.cwd) if scope == "workspace" else None
+    if scope == "workspace" and installer.read_state(where) is None:
+        print("outfitter is not installed: run outfitter install", file=sys.stderr)
+        return 1
+    start = installed = lines = checks = None
+    if flags or not yes:
+        start = workflow.configured(workflow.read(where), root)
+        installed = {tool: workflow.installed(tool) for tool in workflow.TOOLS}
+    if not yes:
+        if scope == "workspace":
+            lines = capture(lambda emit, error: workspace.install(where, args.cwd, dry_run=True, emit=emit, emit_error=error))
+            steps = screens.project_screens(lines, start, installed, root)
+        else:
+            lines = capture(lambda emit, error: installer.install(where, dry_run=True, emit=emit, emit_error=error))
+            steps = screens.global_screens(doctor.run(where, "global", args.cwd), lines, start, installed)
+    else:
+        steps = ()
+    try:
+        found = screens.asked(console(), steps, start or {}, flags, yes)
+    except screens.Usage as error:
+        print(f"outfitter: error: {error}", file=sys.stderr)
+        return 2
+    if found is None:
+        print("Nothing was changed.")
+        return 1
+    final = found[answers.WORKFLOW]
+    options = dict(emit=print, emit_error=lambda text: print(text, file=sys.stderr))
+    if scope == "workspace":
+        workflow.save_overrides(where, root, answers.overrides(start, final) if start else {})
+        return workspace.install(where, args.cwd, dry_run=False, confirm=None, **options)
+    status = installer.install(where, dry_run=False, confirm=None, **options)
+    if os.path.isfile(where.marker):
+        if flags or not yes:
+            workflow.save_defaults(where, final)
+        else:
+            workflow.ensure_defaults(where)
+    return status
+
+
 def run_installer(args):
-    if not (args.yes or args.dry_run or sys.stdin.isatty()):
+    if not (args.yes or args.dry_run or interactive()):
         print("outfitter: error: no terminal to confirm: give --yes", file=sys.stderr)
         return 2
     where = paths.from_environment()
@@ -440,16 +532,14 @@ def run_installer(args):
         emit_error=lambda text: print(text, file=sys.stderr),
     )
     try:
+        if args.command == "install" and not args.dry_run:
+            return run_screens(args, where, scope)
         if scope == "workspace":
             run = workspace.uninstall if args.command == "uninstall" else workspace.install  # sync = install again
             return run(where, args.cwd, **options)
         if args.command == "uninstall":
             return installer.uninstall(where, purge=args.purge, **options)
-        status = installer.install(where, sync=args.command == "sync", **options)
-        if args.command == "install" and not args.dry_run and os.path.isfile(where.marker):
-            ask_choices = not args.yes and sys.stdin.isatty()
-            workflow.configure(where, ask_choices, lambda: input("> "), print)
-        return status
+        return installer.install(where, sync=args.command == "sync", **options)
     except installer.InstallerError as error:
         print(f"outfitter: {error}", file=sys.stderr)
         return 1
@@ -479,6 +569,11 @@ def _main(argv=None):
         args = commands.parse_args(argv)
         if args.command is None:
             commands.error("name a command")
+        if args.command == "install":
+            try:
+                args.workflow_flags = answers.parse_workflow(args.workflow)
+            except answers.WorkflowFlagError as error:
+                commands.error(str(error))
         if args.command == "browser" and args.action is None:
             commands.error("name an action: start, stop or status")
         if args.command == "workflow":
