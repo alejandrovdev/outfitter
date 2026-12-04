@@ -114,8 +114,17 @@ def node_command():
 
 
 def claude_json():
-    """Claude Code's configuration file (read-only for outfitter)."""
-    return os.path.expanduser(os.environ.get("OUTFITTER_CLAUDE_JSON") or "~/.claude.json")
+    """Claude Code's configuration file (read-only for outfitter).
+
+    OUTFITTER_CLAUDE_JSON wins; otherwise Claude Code's own CLAUDE_CONFIG_DIR, where it
+    writes the file when that variable is set; otherwise the home folder."""
+    override = os.environ.get("OUTFITTER_CLAUDE_JSON")
+    if override:
+        return os.path.expanduser(override)
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    if config_dir:
+        return os.path.join(os.path.expanduser(config_dir), ".claude.json")
+    return os.path.expanduser("~/.claude.json")
 
 
 def security_command():
