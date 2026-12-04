@@ -15,7 +15,7 @@ from tests.test_workspace import RULES, mcp_json
 PREFIX = "mcp__outfitter-browser__"
 HEALTHY = [
     "state", "ledger", "version", "claude", "chrome", "npx", "node", "security", "osascript",
-    "port", "browser-record", "download-folders", "telegram", "playwright-servers",
+    "port", "browser-record", "download-folders", "playwright-servers",
 ]
 
 
@@ -105,7 +105,7 @@ class Global(Doctor):
         self.claude_config({})
         result, found = self.checks()
         self.assertEqual(list(found), HEALTHY)
-        self.assertEqual({k: v["status"] for k, v in found.items() if v["status"] != "ok"}, {"telegram": "info"})
+        self.assertEqual({k: v["status"] for k, v in found.items() if v["status"] != "ok"}, {})
         self.assertEqual(result.returncode, 0)
         for item in found.values():
             self.assertEqual(set(item), {"check", "status", "detail", "fix"})
@@ -119,7 +119,7 @@ class Global(Doctor):
         self.assertEqual(result.stderr, "")
         self.assertEqual(len(lines), len(HEALTHY))
         self.assertEqual(lines[0], "ok    state")
-        self.assertTrue(any(line.startswith("info  telegram: ") for line in lines), lines)
+        self.assertFalse(any(" notify" in line or "phone" in line for line in lines), lines)
 
     def test_a_failure_prints_its_fix_under_the_line(self):
         self.install()
@@ -278,22 +278,11 @@ class Leftovers(Doctor):
 
 
 class Information(Doctor):
-    def test_telegram_not_set_up_is_information_without_a_fix(self):
+    def test_there_is_no_phone_check_and_the_osascript_check_stays(self):
         self.install()
         _, found = self.checks()
-        self.assertEqual((found["telegram"]["status"], found["telegram"]["fix"]), ("info", None))
-        self.assertIn("not set up", found["telegram"]["detail"])
-
-    def test_telegram_set_up_never_reads_the_keychain(self):
-        self.install()
-        (self.state_dir / "notify.json").write_text(json.dumps({"chat_id": 42, "name": "Me"}))
-        self.keychain.folder.joinpath("items.json").write_text(json.dumps({"outfitter/telegram-bot-token": "123:SECRET-TOKEN"}))
-        result, found = self.checks()
-        self.assertEqual(found["telegram"]["status"], "info")
-        self.assertIn("set up", found["telegram"]["detail"])
-        self.assertNotIn("not set up", found["telegram"]["detail"])
-        self.assertNotIn("SECRET-TOKEN", result.stdout)
-        self.assertEqual(self.keychain.calls(), [])
+        self.assertIn("osascript", found)
+        self.assertEqual([name for name in found if "tele" in name], [])
 
     def test_other_playwright_servers_are_named_and_nothing_else_is_printed(self):
         self.install()

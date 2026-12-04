@@ -1,4 +1,4 @@
-"""Stand-ins for the things outfitter talks to: the Keychain tool, osascript and Telegram."""
+"""Stand-ins for the things outfitter talks to: the Keychain tool, and osascript."""
 
 import base64
 import hashlib
@@ -102,91 +102,6 @@ class Osascript:
     def calls(self):
         file = self.folder / "osascript.jsonl"
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
-
-
-class Telegram:
-    """A stand-in Telegram bot API on 127.0.0.1."""
-
-    def __init__(self, token):
-        self.token = token
-        self.updates = []
-        self.requests = []
-        self.fail = set()
-        self.next_message_id = 100
-        stand_in = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                payload = json.loads(self.rfile.read(length) or b"{}")
-                prefix = f"/bot{stand_in.token}/"
-                if not self.path.startswith(prefix):
-                    return self.reply(401, {"ok": False, "description": "Unauthorized"})
-                method = self.path[len(prefix) :]
-                stand_in.requests.append((method, payload))
-                if method in stand_in.fail:
-                    return self.reply(500, {"ok": False, "description": "stand-in failure"})
-                if method == "getMe":
-                    return self.reply(200, {"ok": True, "result": {"id": 1, "username": "stand_in_bot"}})
-                if method == "getUpdates":
-                    offset = payload.get("offset", 0)
-                    found = [u for u in stand_in.updates if u.get("update_id", 10**9) >= offset]
-                    if not found:
-                        threading.Event().wait(min(payload.get("timeout", 0), 0.2))
-                    return self.reply(200, {"ok": True, "result": found})
-                if method == "sendMessage":
-                    stand_in.next_message_id += 1
-                    return self.reply(200, {"ok": True, "result": {"message_id": stand_in.next_message_id}})
-                if method == "answerCallbackQuery":
-                    return self.reply(200, {"ok": True, "result": True})
-                self.reply(404, {"ok": False, "description": "unknown method"})
-
-            def reply(self, status, body):
-                data = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-
-            def log_message(self, *args):
-                pass
-
-        self.server = LocalServer(("127.0.0.1", 0), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-
-    @property
-    def url(self):
-        return f"http://127.0.0.1:{self.server.server_address[1]}"
-
-    def stop(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join()
-
-    def calls(self, method):
-        return [payload for name, payload in self.requests if name == method]
-
-    def text(self, update_id, chat, text, message_id):
-        self.updates.append(
-            {
-                "update_id": update_id,
-                "message": {"message_id": message_id, "chat": {"id": chat, "first_name": "Ada"}, "text": text},
-            }
-        )
-
-    def press(self, update_id, chat, data, message_id):
-        self.updates.append(
-            {
-                "update_id": update_id,
-                "callback_query": {
-                    "id": f"cb{update_id}",
-                    "data": data,
-                    "message": {"message_id": message_id, "chat": {"id": chat}},
-                },
-            }
-        )
 
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

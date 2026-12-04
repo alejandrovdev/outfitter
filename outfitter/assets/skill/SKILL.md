@@ -87,9 +87,10 @@ Hand these over, never do them: account sign-ups, logins, two-factor codes, CAPT
 identity checks (never try to evade them), accepting terms or contracts, payments, sensitive
 data.
 
-Hand over with `outfitter notify send "<what and where>" --link <label>=<url>`, then wait
-with `outfitter notify wait` run as a background command, since a login can outlast a
-foreground call's time limit. Continue on `done`; stop on `cancel`.
+Hand over with `outfitter notify send "<what and where>" --link <label>=<url>`, say in
+the conversation exactly what the person must do, and wait for their answer in the session
+(it reaches the session from their phone through Claude Code's Remote Control when that is
+on). Continue on their go-ahead; stop on a no.
 
 ### Actions that always stop
 
