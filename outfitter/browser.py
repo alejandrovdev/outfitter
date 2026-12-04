@@ -170,14 +170,22 @@ def start(paths, owner=None, *, emit=print, emit_error=print):
         return 1
     child = _launch(paths, port)
     deadline = time.monotonic() + timeout
+    answered = False
     while time.monotonic() < deadline and child.poll() is None:
         if answers(port):
+            answered = True
             break
         time.sleep(0.1)
-    else:
-        if child.poll() is None:
-            terminate(child.pid, timeout, child)
-        emit_error(f"the browser did not answer on {endpoint(port)} within {timeout:g} seconds; it was stopped")
+    if not answered:
+        code = child.poll()
+        if code is not None:
+            emit_error(f"Chrome exited with code {code} before answering; see {paths.chrome_log}")
+            return 1
+        terminate(child.pid, timeout, child)
+        emit_error(
+            f"the browser did not answer on {endpoint(port)} within {timeout:g} seconds; "
+            f"it was stopped; see {paths.chrome_log}"
+        )
         return 1
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     data = {"pid": child.pid, "port": port, "profile": paths.profile, "owner": owner, "started": started}
