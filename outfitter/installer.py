@@ -13,7 +13,7 @@ import os
 import shutil
 import tempfile
 
-from . import __version__, keychain
+from . import __version__
 from .paths import Paths
 
 KEEP_BACKUPS = 5
@@ -343,8 +343,6 @@ def _purge_home(paths, emit):
     """Delete outfitter's own items, then the folder if nothing else is in it. True if kept."""
     for item in (paths.backups, *BROWSER_ITEMS(paths), *NOTIFY_ITEMS(paths), paths.workspaces):
         _remove_item(item)
-    if keychain.delete(keychain.SERVICE, keychain.BOT_TOKEN_ACCOUNT):
-        emit(f"removed  Keychain item {keychain.SERVICE}/{keychain.BOT_TOKEN_ACCOUNT}")
     for item in (paths.state, paths.marker):
         if os.path.lexists(item):
             os.remove(item)

@@ -15,7 +15,7 @@ import shutil
 import socket
 import subprocess
 
-from . import __version__, browser, hook, installer, notify, workspace
+from . import __version__, browser, hook, installer, workspace
 from . import paths as paths_module
 
 MIN_CLAUDE = (2, 1, 211)
@@ -171,13 +171,6 @@ def _downloads(paths):
     ]
 
 
-def _telegram(paths):
-    # The bot token is never read: the chat recorded by `notify setup` says it was set up.
-    if "chat_id" in notify.read_config(paths):
-        return _check("telegram", "info", "Telegram is set up")
-    return _check("telegram", "info", "Telegram is not set up (outfitter notify setup); notices appear on this Mac")
-
-
 def _read_claude_json():
     """(data, problem): Claude Code's configuration can hold secrets, so it is never printed."""
     try:
@@ -225,7 +218,7 @@ def _global(paths):
     out += [_claude(), _chrome(), *_node()]
     out += [_macos("security", paths_module.security_command(), "OUTFITTER_SECURITY")]
     out += [_macos("osascript", paths_module.osascript_command(), "OUTFITTER_OSASCRIPT")]
-    out += [_port(paths), _record(paths), *_downloads(paths), _telegram(paths), _playwright(*_read_claude_json())]
+    out += [_port(paths), _record(paths), *_downloads(paths), _playwright(*_read_claude_json())]
     return out
 
 

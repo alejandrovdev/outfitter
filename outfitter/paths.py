@@ -11,7 +11,6 @@ OUTFITTER_OSASCRIPT   the `osascript` executable (default /usr/bin/osascript)
 OUTFITTER_NPX         the `npx` executable (default: `npx` on PATH)
 OUTFITTER_NODE        the `node` executable (default: `node` on PATH)
 OUTFITTER_CLAUDE_JSON Claude Code's configuration file (default ~/.claude.json); doctor only reads it
-OUTFITTER_TELEGRAM_API  the Telegram Bot API base URL (default https://api.telegram.org; for tests)
 OUTFITTER_BROWSER_TIMEOUT  seconds to wait for the browser to start or stop (default 15)
 
 `~` resolves from HOME.
@@ -29,7 +28,6 @@ DEFAULT_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 DEFAULT_BROWSER_TIMEOUT = 15.0
 DEFAULT_SECURITY = "/usr/bin/security"
 DEFAULT_OSASCRIPT = "/usr/bin/osascript"
-DEFAULT_TELEGRAM_API = "https://api.telegram.org"
 
 
 @dataclass(frozen=True)
@@ -135,11 +133,6 @@ def security_command():
 def osascript_command():
     """The `osascript` executable."""
     return os.environ.get("OUTFITTER_OSASCRIPT") or DEFAULT_OSASCRIPT
-
-
-def telegram_api():
-    """The Telegram Bot API base URL, without a trailing slash."""
-    return (os.environ.get("OUTFITTER_TELEGRAM_API") or DEFAULT_TELEGRAM_API).rstrip("/")
 
 
 def browser_timeout():

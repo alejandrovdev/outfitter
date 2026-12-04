@@ -75,7 +75,6 @@ class CommandTests(unittest.TestCase):
             "outfitter sync",
             "outfitter browser start --owner",
             "outfitter notify send",
-            "outfitter notify wait",
             "outfitter secret capture",
             "outfitter secret download",
             "outfitter secret set",
@@ -107,6 +106,13 @@ class ContentTests(unittest.TestCase):
     def test_handoffs(self):
         for item in ("sign-ups", "two-factor", "captcha", "identity check", "terms or contracts", "sensitive data"):
             self.assertIn(item, self.lower)
+
+    def test_the_handoff_waits_in_the_session_and_not_in_the_background(self):
+        flat = " ".join(self.lower.split())
+        self.assertNotIn("notify wait", flat)
+        self.assertNotIn("background", flat)
+        self.assertIn("wait for their answer in the session", flat)
+        self.assertIn("remote control", flat)
 
     def test_tool_order(self):
         self.assertIn(
@@ -148,9 +154,6 @@ class ContentTests(unittest.TestCase):
         self.assertLess(
             self.text.index("outfitter secret run"), self.text.index("outfitter secret export")
         )
-
-    def test_wait_runs_in_the_background(self):
-        self.assertRegex(self.lower, r"background")
 
 
 if __name__ == "__main__":

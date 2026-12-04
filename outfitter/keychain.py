@@ -10,7 +10,6 @@ import subprocess
 from . import paths
 
 SERVICE = "outfitter"
-BOT_TOKEN_ACCOUNT = "telegram-bot-token"
 NAME = re.compile(r"^[A-Za-z0-9._:@-]+$")
 FORBIDDEN = ('"', "\\", "\n", "\r", "\0")
 
