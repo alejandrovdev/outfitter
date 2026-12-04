@@ -1,20 +1,28 @@
 """The curses renderer: draws a sequence's step and feeds it the keys pressed.
 
     layout(widget, number, total, width, height)   the lines to draw, without curses
+    draws_blocks(encoding)                         whether the terminal writes UTF-8
     palette(has_colors, colors, no_color)          how much color the terminal takes
     Painter                                        the curses attributes of the lines
     key_name(code)                                 a key curses read, as the widgets name it
     run(sequence)                                  ask a sequence on the terminal
 
-Every step is a title, a one-line hint of the keys, the widget's rows and an error line, every
+In a terminal with 256 colors that writes UTF-8 and is large enough, every step is a whole
+screen composed by `scene` (the backpack, the name, panels), redrawn a tick at a time so the
+backpack's lamp breathes; anywhere else the plain layout below draws it. Every step of that is a title, a one-line hint of the keys, the widget's rows and an error line, every
 line cut to the width and the rows scrolled to keep the cursor in view, so any size of terminal
 draws without failing. The title and error are colored when the terminal has colors, and keep
 bold, dim and reverse without them or with NO_COLOR set. CannotStart says that curses could not
 take the terminal; whoever asked falls back to plain questions.
 """
 
+import codecs
 import os
+import time
+from collections import OrderedDict
 
+from . import backpack, scene
+from .canvas import Style
 from .sequence import RUNNING
 from .widgets import BACKSPACE, CTRL_C, DOWN, ENTER, ESC, LEFT, RIGHT, UP, typed
 
@@ -62,23 +70,67 @@ def no_color(environ):
     return bool(environ.get("NO_COLOR"))
 
 
-class Painter:
-    """The curses attribute of each kind of line, for a depth of color. A color pair is made
-    the first time it is asked for."""
+def draws_blocks(encoding):
+    """Whether the terminal writes UTF-8, which the whole-screen layout's characters need."""
+    try:
+        return codecs.lookup(encoding).name == "utf-8"
+    except (LookupError, TypeError):
+        return False
 
-    def __init__(self, curses, depth):
+
+def pair_limit(curses):
+    """The most color pairs an attribute carries: `color_pair` encodes at most 255."""
+    return min(getattr(curses, "COLOR_PAIRS", 0), 256) - 1
+
+
+class Painter:
+    """The curses attributes of each kind of plain line and of each styled cell, for a depth
+    of color. `rich` says whether to compose whole screens. A color pair is made the first
+    time it is asked for; when all `limit` of them are taken, the one unused for longest is
+    made again, never one the frame being drawn uses (`begin` starts a frame). When the frame
+    needs more, a cell takes the terminal's own colors instead of failing."""
+
+    def __init__(self, curses, depth, rich=False, limit=255):
         self.curses = curses
         self.depth = depth
-        self.pairs = {}
+        self.rich = rich
+        self.limit = limit
+        self.pairs = OrderedDict()  # (foreground, background): pair number, oldest use first
+        self.used = set()
+
+    def begin(self):
+        self.used = set()
 
     def pair(self, foreground, background):
         key = (foreground, background)
-        if key not in self.pairs:
-            self.pairs[key] = len(self.pairs) + 1
-            self.curses.init_pair(self.pairs[key], foreground, background)
+        if key in self.pairs:
+            self.pairs.move_to_end(key)
+        else:
+            if len(self.pairs) < self.limit:
+                number = len(self.pairs) + 1
+            else:
+                old = next((each for each, number in self.pairs.items() if number not in self.used), None)
+                if old is None:
+                    return self.curses.A_NORMAL
+                number = self.pairs.pop(old)
+            self.curses.init_pair(number, foreground, background)
+            self.pairs[key] = number
+        self.used.add(self.pairs[key])
         return self.curses.color_pair(self.pairs[key])
 
+    def cell(self, style):
+        """The attribute of a styled cell."""
+        attribute = self.curses.A_NORMAL
+        if (style.fg, style.bg) != (-1, -1):
+            attribute = self.pair(style.fg, style.bg)
+        if style.bold:
+            attribute |= self.curses.A_BOLD
+        if style.dim:
+            attribute |= self.curses.A_DIM
+        return attribute
+
     def style(self, style):
+        """The attribute of a plain layout's line."""
         curses = self.curses
         if self.depth == FULL:
             if style == TITLE:
@@ -141,18 +193,45 @@ def put(window, row, column, text, attribute):
         pass  # a terminal that shrank while drawing: the next key draws again
 
 
-def draw(window, sequence, painter):
-    """The step, as the layout."""
+def paint(window, canvas, painter):
+    """Write a canvas, a run of same-styled cells at a time; blank cells stay erased."""
+    for row in range(canvas.height):
+        cells = canvas.rows[row]
+        column = 0
+        while column < canvas.width:
+            _, style = cells[column]
+            end = column + 1
+            while end < canvas.width and cells[end][1] == style:
+                end += 1
+            text = "".join(each for each, _ in cells[column:end])
+            if style != Style() or text.strip():
+                put(window, row, column, text, painter.cell(style))
+            column = end
+
+
+def draw(window, sequence, painter, tick=0):
+    """The step as a whole screen when the painter composes them and it fits, else the plain
+    layout."""
+    from .. import __version__
+
     height, width = window.getmaxyx()
     window.erase()
-    number, total = sequence.step()
-    for row, (text, style) in enumerate(layout(sequence.widget, number, total, width, height)):
-        put(window, row, 0, text, painter.style(style))
+    canvas = None
+    if getattr(painter, "rich", False):
+        painter.begin()
+        canvas = scene.compose(scene.view_of(sequence, __version__), width, height, tick)
+    if canvas is not None:
+        paint(window, canvas, painter)
+    else:
+        number, total = sequence.step()
+        for row, (text, style) in enumerate(layout(sequence.widget, number, total, width, height)):
+            put(window, row, 0, text, painter.style(style))
     window.refresh()
 
 
-def drive(window, sequence, painter):
-    """Draw and read keys until the sequence ends."""
+def drive(window, sequence, painter, clock=time.monotonic):
+    """Draw and read keys until the sequence ends. With whole screens, a read gives up after
+    a tick, so the backpack moves while no key is pressed."""
     import curses
 
     try:
@@ -164,12 +243,14 @@ def drive(window, sequence, painter):
     except (AttributeError, curses.error):
         pass
     window.keypad(True)
+    if getattr(painter, "rich", False):
+        window.timeout(round(backpack.TICK * 1000))
     try:
         while sequence.state == RUNNING:
-            draw(window, sequence, painter)
+            draw(window, sequence, painter, int(clock() / backpack.TICK))
             try:
                 code = window.get_wch()
-            except curses.error:  # a signal interrupted the read
+            except curses.error:  # no key: a tick went by, or a signal interrupted the read
                 continue
             name = key_name(code)
             if name is not None:
@@ -196,7 +277,8 @@ def run(sequence):
             curses.use_default_colors()
         except curses.error:
             depth = PLAIN  # colored text would sit on black
-        return drive(window, sequence, Painter(curses, depth))
+        rich = depth == FULL and draws_blocks(getattr(window, "encoding", None))
+        return drive(window, sequence, Painter(curses, depth, rich, pair_limit(curses)))
 
     try:
         return curses.wrapper(inside)
