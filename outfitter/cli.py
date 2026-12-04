@@ -154,6 +154,21 @@ def parser():
     read.add_argument(
         "--timeout", type=float, default=secrets.DEFAULT_TIMEOUT, metavar="SECONDS", help="seconds to wait for the value (default: 10)"
     )
+    fetch = moves.add_parser(
+        "download",
+        help="Save a file the page downloads when outfitter clicks an element.",
+        description="Click an element of a page in the dedicated browser and save the file it downloads "
+        "to --to, at mode 0600, through a private temporary folder that is deleted afterwards. The content "
+        "is never printed: only the file name, the path and the size. The file is not stored in the "
+        "Keychain (a PEM key has line breaks): it stays a file with mode 0600. Refuses a destination that "
+        "exists, is a symbolic link or sits in a missing or symlinked folder.",
+    )
+    fetch.add_argument("--click", required=True, metavar="CSS", help="the element whose click starts the download")
+    fetch.add_argument("--to", required=True, metavar="PATH", help="where to save the file (must not exist yet)")
+    fetch.add_argument("--url", metavar="TEXT", help="use the first page whose URL contains this text (default: the first page)")
+    fetch.add_argument(
+        "--timeout", type=float, default=secrets.DOWNLOAD_TIMEOUT, metavar="SECONDS", help="seconds to wait for the download (default: 60)"
+    )
     out = moves.add_parser(
         "export",
         help="Write a Keychain item to a .env.",
@@ -217,6 +232,8 @@ def run_secret(args):
             return secrets.capture(
                 where, args.service, args.account, args.selector, args.click, args.url, args.timeout, args.env, args.key, **options
             )
+        if args.action == "download":
+            return secrets.download(where, args.click, args.to, args.url, args.timeout, **options)
         return secrets.export(args.service, args.account, args.env, args.key, **options)
     except installer.InstallerError as error:
         print(f"outfitter: {error}", file=sys.stderr)
@@ -284,10 +301,10 @@ def main(argv=None):
             commands.error("name an action: setup, send, wait or status")
         if args.command == "secret":
             if args.action is None:
-                commands.error("name an action: set, capture or export")
-            if (args.env is None) != (args.key is None):
+                commands.error("name an action: set, capture, download or export")
+            if args.action != "download" and (args.env is None) != (args.key is None):
                 commands.error("--env and --key go together")
-            if args.action == "capture" and args.timeout <= 0:
+            if args.action in ("capture", "download") and args.timeout <= 0:
                 commands.error("--timeout must be greater than zero")
     except SystemExit as stop:  # argparse exits for --help, --version and usage errors
         return stop.code if isinstance(stop.code, int) else 0
