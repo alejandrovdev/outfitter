@@ -7,6 +7,7 @@ value is split across reads. Standard input is inherited by the child.
 
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -38,27 +39,27 @@ class Masker:
                 return len(data) - size
         return len(data)
 
-    def _first_match(self, data):
-        best = None
-        for value in self.values:  # longest first, so a tie at one index keeps the longest
-            index = data.find(value)
-            if index != -1 and (best is None or index < best[0]):
-                best = (index, len(value))
-        return best
-
     def _process(self, data, final):
-        out = []
-        while data:
-            match = self._first_match(data)
-            hold = len(data) if final else self._hold_from(data)
-            if match is not None and match[0] < hold:
-                out.append(data[: match[0]] + MASK)
-                data = data[match[0] + match[1] :]
-                continue
-            out.append(data[:hold])
-            data = data[hold:]
-            break
-        self.carry = data
+        hold = len(data) if final else self._hold_from(data)
+        out, pos = [], 0
+        later = {value: data.find(value) for value in self.values}  # next index of each value, from pos on
+        while True:
+            best = None
+            for value in self.values:  # longest first, so a tie at one index keeps the longest
+                index = later[value]
+                if index != -1 and index < pos:
+                    index = later[value] = data.find(value, pos)
+                if index != -1 and (best is None or index < best[0]):
+                    best = (index, len(value))
+            if best is None or best[0] >= hold:
+                break
+            out.append(data[pos : best[0]])
+            out.append(MASK)
+            pos = best[0] + best[1]
+            if hold < pos:  # the match swallowed the tail that was held: look at what follows it
+                hold = pos if final else pos + self._hold_from(data[pos:])
+        out.append(data[pos:hold])
+        self.carry = data[hold:]
         return b"".join(out)
 
     def feed(self, chunk):
@@ -93,7 +94,10 @@ def parse_bindings(specs):
     return bindings
 
 
-def _pump(source, sink, masker):
+def _pump(stream, sink, masker):
+    """Copy a child's stream to the sink, masked. When the sink is gone (its reader closed), stop
+    reading and close our end, so the child's next write fails the way it would in a shell pipeline."""
+    source = stream.fileno()
     try:
         while True:
             chunk = os.read(source, CHUNK)
@@ -110,7 +114,7 @@ def _pump(source, sink, masker):
     except (OSError, ValueError):
         pass
     finally:
-        os.close(source)
+        stream.close()
 
 
 def run(specs, command, *, emit_error=print):
@@ -125,29 +129,41 @@ def run(specs, command, *, emit_error=print):
         if value is None:
             emit_error(f"{name}: no Keychain item for {service}/{account}")
             return 1
+        if "\0" in value:
+            emit_error(f"{name}: the value of {service}/{account} holds a NUL byte, which an environment cannot carry")
+            return 1
         values[name] = value
     environment = {**os.environ, **values}
+    running = []
+
+    def forward(number, frame):
+        if running:
+            try:
+                running[0].send_signal(number)
+            except OSError:
+                pass
+
+    forwarded = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    before = {number: signal.signal(number, forward) for number in forwarded}
     try:
-        child = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
-    except OSError as error:
-        reason = "not found" if isinstance(error, FileNotFoundError) else error.strerror or error.__class__.__name__
-        emit_error(f"outfitter: cannot start {command[0]}: {reason}")
-        return 127
-    encoded = [value.encode("utf-8") for value in values.values()]
-    pumps = [
-        threading.Thread(target=_pump, args=(os.dup(stream.fileno()), sink, Masker(encoded)))
-        for stream, sink in ((child.stdout, sys.stdout.buffer), (child.stderr, sys.stderr.buffer))
-    ]
-    for thread in pumps:
-        thread.start()
-    while True:
         try:
-            code = child.wait()
-            break
-        except KeyboardInterrupt:  # the child got the same interrupt; report how it ended
-            continue
-    for thread in pumps:
-        thread.join()
-    child.stdout.close()
-    child.stderr.close()
+            child = subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        except OSError as error:
+            reason = "not found" if isinstance(error, FileNotFoundError) else error.strerror or error.__class__.__name__
+            emit_error(f"outfitter: cannot start {command[0]}: {reason}")
+            return 127
+        running.append(child)
+        encoded = [value.encode("utf-8") for value in values.values()]
+        pumps = [
+            threading.Thread(target=_pump, args=(stream, sink, Masker(encoded)))
+            for stream, sink in ((child.stdout, sys.stdout.buffer), (child.stderr, sys.stderr.buffer))
+        ]
+        for thread in pumps:
+            thread.start()
+        code = child.wait()
+        for thread in pumps:
+            thread.join()
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
     return 128 - code if code < 0 else code

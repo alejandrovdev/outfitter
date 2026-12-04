@@ -1,14 +1,16 @@
+import json
 import os
 import signal
 import subprocess
 import sys
 import textwrap
+import time
 import unittest
 from unittest import mock
 
 from outfitter import keychain
 from outfitter.secret_run import MASK, Masker
-from tests.test_installer import Scratch
+from tests.test_installer import ROOT, Scratch
 
 FAKE = "sk_test_FAKE123"
 OTHER = "whsec_FAKE456"
@@ -38,6 +40,12 @@ CHILD = textwrap.dedent(
     elif mode == "kill":
         os.kill(os.getpid(), int(rest[0]))
         time.sleep(5)
+    elif mode == "forever":
+        while True:
+            print("line", flush=True)
+    elif mode == "pidsleep":
+        open(rest[0], "w").write(str(os.getpid()))
+        time.sleep(30)
     elif mode == "plain":
         print("hello")
     """
@@ -78,6 +86,15 @@ class MaskerTest(unittest.TestCase):
         want = f"{MASKED}".encode()
         for size in range(1, 9):
             self.assertEqual(self.feed_in_pieces([short, long], b"ABCDEFGH", size), want, size)
+
+
+    def test_many_matches_in_a_large_chunk_take_bounded_time(self):
+        data = (b"ab" + FAKE.encode()) * 60000
+        started = time.monotonic()
+        masker = Masker([FAKE.encode(), OTHER.encode()])
+        out = masker.feed(data) + masker.finish()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(out, (b"ab" + MASK) * 60000)
 
 
 class SecretRun(Scratch):
@@ -214,3 +231,62 @@ class SecretRun(Scratch):
         text = self.run_cli("secret", "run", "--help").stdout
         for phrase in ("--env NAME=<service>/<account>", "never touch a file", "pipe, not a terminal", "network"):
             self.assertIn(phrase, " ".join(text.split()))
+
+    def start(self, *child):
+        from outfitter.cli import BOOT
+
+        args = ["secret", "run", "--env", "API_KEY=svc/api", "--", sys.executable, str(self.child), str(self.marker), *child]
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-c", BOOT, str(ROOT), *args],
+            cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env,
+        )
+        self.addCleanup(lambda: (process.kill(), process.wait(), process.stdout.close(), process.stderr.close()))
+        return process
+
+    def test_a_reader_that_closes_early_does_not_hang_it(self):
+        process = self.start("forever")
+        self.assertEqual(process.stdout.readline(), b"line\n")
+        process.stdout.close()
+        try:
+            code = process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            self.fail("outfitter hangs after its reader closed")
+        self.assertNotEqual(code, 0)
+
+    def test_a_signal_sent_to_outfitter_alone_reaches_the_child(self):
+        pidfile = self.work / "child.pid"
+        process = self.start("pidsleep", str(pidfile))
+        deadline = time.monotonic() + 10
+        while not pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(pidfile.exists())
+        time.sleep(0.2)
+        pid = int(pidfile.read_text())
+        process.send_signal(signal.SIGTERM)
+        try:
+            code = process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.fail("outfitter did not forward SIGTERM")
+        self.assertEqual(code, 128 + int(signal.SIGTERM))
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, signal.SIGKILL)
+            self.fail("the child was left running")
+
+    def test_a_value_with_a_nul_byte_fails_before_the_start_with_one_line(self):
+        items = self.keychain.folder / "items.json"
+        stored = json.loads(items.read_text())
+        stored["svc/nul"] = "ab\0cd"
+        items.write_text(json.dumps(stored))
+        result = self.run_secret(["NULL_ONE=svc/nul"], "plain")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(len(result.stderr.strip().splitlines()), 1, result.stderr)
+        self.assertIn("NULL_ONE", result.stderr)
+        self.assertIn("svc/nul", result.stderr)
+        self.assertNotIn("ab", result.stderr.replace("NULL", ""))
+        self.assert_child_never_ran()
