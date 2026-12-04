@@ -235,6 +235,27 @@ class Apply(Actions):
         self.assertRegex(entry["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertRegex(record["checked"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 
+    def test_exactly_the_threshold_counts_though_the_daily_items_do_not_add_up_exactly(self):
+        # Three days of $3.80 add up to 11.399999999999999 in floating point: still 95% of $12.
+        self.gh.set(
+            plan="free",
+            usage=[item("barmeter", 3.8), item("barmeter", 3.8), item("barmeter", 3.8)],
+            private={"barmeter": True},
+        )
+        self.repo("barmeter", "https://github.com/owner1/barmeter.git")
+        result = self.actions("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.gh.variables(), {"owner1/barmeter": "off"})
+        self.assertEqual(self.record()["runners_off"]["owner1/barmeter"]["percent"], 95.0)
+
+    def test_an_ssh_url_origin_is_ours_too(self):
+        self.at(11.4)
+        self.repo("outfit-x", "ssh://git@github.com/owner1/outfit-x.git")
+        result = self.actions("apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.gh.variables(), {"owner1/outfit-x": "off"})
+        self.assertRegex(result.stdout, r"RUNNERS=off on owner1/outfit-x")
+
     def test_below_the_threshold_nothing_is_turned_off(self):
         self.at(11.3)  # 94.2%
         self.equipped_set()
@@ -436,6 +457,11 @@ class Remembered(Actions):
         self.assertEqual(self.note(), "Actions at 50% of $12")
         self.assertEqual(self.spawned, [f"{hook.command_path()} actions refresh --state automatic"])
         self.assertEqual(self.gh.calls(), [])
+
+    def test_the_started_refresh_carries_nothing_from_the_ledger(self):
+        self.repo("strange-origin", "https://github.com/owner1/$(touch pwned);x.git")
+        self.assertEqual(self.note(), "Actions usage being checked")
+        self.assertEqual(self.spawned, [f"{hook.command_path()} actions refresh --state automatic"])
 
     def test_a_remembered_failure_is_shown_too(self):
         self.remember(timedelta(hours=1), unknown="timed out reading GitHub")
