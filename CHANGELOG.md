@@ -3,7 +3,7 @@
 Each release of outfitter, newest first. Versions follow `MAJOR.MINOR.PATCH`; while the
 major version is 0, a minor release may change commands or the files outfitter writes.
 
-## [Unreleased]
+## [0.2.1] - 2026-12-09
 
 ### Fixed
 

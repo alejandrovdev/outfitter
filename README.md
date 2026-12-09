@@ -8,7 +8,7 @@ the stack finds the MCP servers, skills, CLIs and APIs that let the agent do the
 on its own. Before a step that needs the browser or the computer it asks first, says which it
 will use, and hands you only logins, sensitive data and what must carry your signature.
 
-> **Status: 0.2.0.** While the version is 0.x, a minor release may change
+> **Status: 0.2.1.** While the version is 0.x, a minor release may change
 > commands or the files outfitter writes; the [changelog](CHANGELOG.md) says what each release
 > brings.
 
