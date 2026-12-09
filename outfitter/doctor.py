@@ -330,11 +330,15 @@ def _workflow(paths, root):
     except installer.InstallerError as error:
         return [_fail("workflow", str(error), f"repair or remove {paths.workflow}")]
     out = [_check("workflow", "info", ", ".join(f"{step} {state}" for step, (state, _, _) in found.items()))]
+    repository = workspace.is_repository(root)
     for tool in workflow.TOOLS:
         if found[tool][0] != "automatic":
             continue
         name = f"{tool}-link"
-        if workflow.linked(tool, root):
+        reason = workflow.unlinkable(tool, repository)
+        if reason:
+            out.append(_check(name, "info", reason))
+        elif workflow.linked(tool, root):
             out.append(_ok(name))
         else:
             out.append(_fail(name, f"the project is not linked in {tool}", workflow.init_command(tool, root)))

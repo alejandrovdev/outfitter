@@ -27,6 +27,7 @@ from .installer import InstallerError, write_atomic
 
 STEPS = ("worktree", "commit", "pull-request", "merge", "cleanup", "signalbox", "porchlight", "runners")
 TOOLS = ("signalbox", "porchlight")
+NOT_A_REPOSITORY = "not a git repository: signalbox links each git repository on its own"
 STATES = ("automatic", "ask", "off")
 MEANING = {
     "worktree": "a worktree per task",
@@ -219,6 +220,13 @@ def linked(tool, root):
     done = _probe(tool, ["status"], root)
     name = os.path.basename(root)
     return done is not None and done.returncode == 0 and name in (line.rstrip() for line in done.stdout.splitlines())
+
+
+def unlinkable(tool, repository):
+    """Why `tool` cannot link the project, or None. signalbox links git repositories only, so a
+    folder that is not one (a folder that holds several repositories, say) is left out of it;
+    porchlight links any folder."""
+    return NOT_A_REPOSITORY if tool == "signalbox" and not repository else None
 
 
 def tool_timeout():
