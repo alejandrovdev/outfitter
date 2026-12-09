@@ -352,6 +352,7 @@ class ProjectInstall(Asked):
         self.assertEqual(self.tree(), before)
 
     def test_a_linked_program_that_the_person_turns_on_is_linked_after_the_confirmation(self):
+        self.git_init()  # signalbox links git repositories only
         self.with_tools()
         self.wf_set("signalbox", "off")
         code, out, err = self.ask(*self.project_args(), lines=["", "6", "", "y"])  # off -> automatic

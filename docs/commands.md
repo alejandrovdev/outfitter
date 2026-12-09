@@ -64,7 +64,10 @@ The project install adds, in the project's main checkout:
 - when the project has a `TECH_STACK.md`, a pointer block to it in `AGENTS.md`, else
   `CLAUDE.md`, else a new `AGENTS.md`;
 - when the signalbox or porchlight step is automatic and that program is installed, the
-  project's link, made with that program's own `init <folder> --yes`.
+  project's link, made with that program's own `init <folder> --yes`. signalbox links git
+  repositories only: in a folder that is not one (a folder that holds several repositories)
+  the install says `skipped  link in signalbox` with the reason, and the doctor shows
+  `signalbox-link` as information instead of a failure.
 
 Exit 0 when it installed or nothing changed; 1 when a file was preserved because it is not
 the one outfitter wrote, when you decline the confirmation or quit the screens, or on any other

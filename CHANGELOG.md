@@ -3,6 +3,17 @@
 Each release of outfitter, newest first. Versions follow `MAJOR.MINOR.PATCH`; while the
 major version is 0, a minor release may change commands or the files outfitter writes.
 
+## [Unreleased]
+
+### Fixed
+
+- A project folder that is not a git repository, such as a folder that holds several
+  repositories, is no longer linked in signalbox, which links git repositories only. The
+  project install used to run `signalbox init` there and fail; now it says
+  `skipped  link in signalbox` with the reason and exits 0, and the doctor shows
+  `signalbox-link` as information instead of a failure. With signalbox automatic, the session
+  line still sends merges and cleanup through signalbox. porchlight is linked as before.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added

@@ -218,6 +218,12 @@ install links the project with that program's own `init <folder> --yes` and reco
 project uninstall unlinks only a link outfitter made. With signalbox automatic, the session
 line says merges go through `signalbox merge <number>` and cleanup through `signalbox sweep`.
 
+signalbox links git repositories only. A folder that is not one, such as a folder that holds
+several repositories, is not linked in signalbox: link each repository inside it on its own.
+The install says so in a `skipped` line, the doctor shows `signalbox-link` as information, and
+the session line still sends merges and cleanup through signalbox, for the repositories it
+links.
+
 The default has a cost: porchlight keeps one ready session per linked project. Turn it off
 for a project that does not need one:
 

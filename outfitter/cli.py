@@ -83,7 +83,8 @@ def parser():
         "quitting or answering no changes nothing and exits 1. With --yes the global install writes the "
         "defaults when none are saved. The project install, "
         "with the signalbox or porchlight step automatic and that program installed, links the project with "
-        "its `init <folder> --yes` and records it; the project uninstall unlinks only what outfitter linked.",
+        "its `init <folder> --yes` and records it (signalbox only in a git repository); the project "
+        "uninstall unlinks only what outfitter linked.",
         scope=True,
     )
     install.add_argument(

@@ -109,6 +109,12 @@ def project_root(cwd):
     return cwd
 
 
+def is_repository(root):
+    """Whether `root` is inside a git working tree."""
+    found = _git(root, "rev-parse", "--is-inside-work-tree")
+    return found is not None and found.returncode == 0 and found.stdout.strip() == "true"
+
+
 def _exclude_path(root):
     """The repository's info/exclude file, or None when `root` is not a git repository."""
     found = _git(root, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
@@ -293,6 +299,8 @@ def _show_steps(steps, emit, dry_run):
         if verb == "preserve":
             reason, word = why
             emit(f"would preserve  {subject} ({reason})" if dry_run else f"preserved, not {word}: {subject} ({reason})")
+        elif verb == "skip":
+            emit(f"would skip  {subject}" if dry_run else f"skipped  {subject}")
         else:
             emit(f"{'would ' if dry_run else ''}{verb}  {subject}")
 
@@ -367,8 +375,11 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
         emit_error(f"outfitter: {error}")
         wanted_tools = []
         steps.append(_preserve(paths.workflow, "cannot be read, so no project is linked", "applied"))
-    to_link = [t for t in wanted_tools if t not in old_links and not workflow.linked(t, root)]
+    repository = is_repository(root)
+    skipped = [t for t in wanted_tools if workflow.unlinkable(t, repository)]
+    to_link = [t for t in wanted_tools if t not in skipped and t not in old_links and not workflow.linked(t, root)]
     steps += [("link", f"project in {t}: {workflow.init_command(t, root)}", None) for t in to_link]
+    steps += [("skip", f"link in {t} ({workflow.unlinkable(t, repository)})", None) for t in skipped]
 
     rules = sorted((set(old.get("rules", [])) & set(deny) if not problem else set(old.get("rules", []))) | set(missing))
     old_asks = {rule for rule in old.get("asks", []) if rule in ASK_RULES}
@@ -377,7 +388,7 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
     turn_lines = (
         old.get("hooks") if problem else {event: hooks.hook_command(event) for event in hooks.TURN_EVENTS}
     )
-    changing = [step for step in steps if step[0] != "preserve"]
+    changing = [step for step in steps if step[0] not in ("preserve", "skip")]
     status = 1 if any(step[0] == "preserve" for step in steps) else 0
 
     stack_record = old_stack
@@ -464,7 +475,7 @@ def install(paths: Paths, cwd, *, dry_run=False, confirm=None, emit=print, emit_
             emit_error(f"{tool} init failed (exit {code}){': ' + said if said else ''}")
             emit_error(f"to link it yourself, run: {workflow.init_command(tool, root).removesuffix(' --yes')}")
     for step in steps:
-        if step[0] == "preserve":
+        if step[0] in ("preserve", "skip"):
             _show_steps([step], emit, False)
     if entry(recorded) != old:
         ledger[root] = entry(recorded)

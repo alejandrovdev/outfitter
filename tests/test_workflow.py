@@ -9,6 +9,7 @@ from tests.stand_ins import Linkable
 from tests.test_hook import Hooked
 
 STEPS = ["worktree", "commit", "pull-request", "merge", "cleanup", "signalbox", "porchlight", "runners"]
+NOT_A_REPOSITORY = "not a git repository: signalbox links each git repository on its own"
 
 
 class Settings(Hooked):
@@ -374,6 +375,45 @@ class Linking(Settings):
         self.assertIn("porchlight", text)
 
 
+class OutsideARepository(Settings):
+    """A folder that holds several repositories is not one: signalbox links git repositories,
+    so it is not asked to link the folder, while the lane still takes the merges."""
+
+    def setUp(self):
+        super().setUp()
+        self.with_tools()
+        self.install_global()
+
+    def test_install_skips_signalbox_says_why_and_still_links_porchlight(self):
+        result = self.ws()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"skipped  link in signalbox ({NOT_A_REPOSITORY})", result.stdout)
+        self.assertEqual(self.signalbox.calls(), [])
+        self.assertEqual(self.porchlight.commands(), [{"argv": ["init", self.root, "--yes"], "cwd": self.root}])
+        self.assertEqual(json.loads(self.ledger.read_text())["workspaces"][self.root]["links"], {"porchlight": True})
+
+    def test_a_dry_run_shows_the_skip_and_changes_nothing(self):
+        result = self.ws("install", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"would skip  link in signalbox ({NOT_A_REPOSITORY})", result.stdout)
+        self.assertEqual((self.signalbox.calls(), self.porchlight.commands()), ([], []))
+
+    def test_a_second_install_is_up_to_date_and_still_says_why(self):
+        self.ws()
+        result = self.ws()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"skipped  link in signalbox ({NOT_A_REPOSITORY})", result.stdout)
+        self.assertIn("is up to date", result.stdout)
+        self.assertEqual(len(self.porchlight.commands()), 1)
+
+    def test_the_session_line_still_sends_merges_through_signalbox(self):
+        self.ws()
+        line = self.hook_raw().stdout.splitlines()[0]
+        self.assertIn("signalbox automatic", line)
+        self.assertIn("merge automatic (through signalbox merge <number>)", line)
+        self.assertIn("cleanup automatic (through signalbox sweep)", line)
+
+
 class DoctorLines(Settings):
     def setUp(self):
         super().setUp()
@@ -390,12 +430,23 @@ class DoctorLines(Settings):
         self.assertIn("worktree automatic", found["detail"])
 
     def test_an_automatic_installed_tool_that_does_not_link_the_project_fails_with_its_init(self):
+        self.git_init()
         self.equip()  # linked while the tools are absent: nothing recorded
         self.with_tools()
         found = self.checks()
         self.assertEqual(found["signalbox-link"]["status"], "fail")
         self.assertEqual(found["signalbox-link"]["fix"], f"signalbox init {shlex.quote(self.root)} --yes")
         self.assertEqual(found["porchlight-link"]["fix"], f"porchlight init {shlex.quote(self.root)} --yes")
+
+    def test_outside_a_git_repository_signalbox_is_information_and_porchlight_is_still_checked(self):
+        self.equip()  # no git repository: a folder that holds several
+        self.with_tools()
+        found = self.checks()
+        self.assertEqual(found["signalbox-link"]["status"], "info")
+        self.assertEqual(found["signalbox-link"]["detail"], NOT_A_REPOSITORY)
+        self.assertIsNone(found["signalbox-link"]["fix"])
+        self.assertEqual(found["porchlight-link"]["status"], "fail")
+        self.assertEqual(self.signalbox.calls(), [])
 
     def test_linked_projects_pass(self):
         self.with_tools()
